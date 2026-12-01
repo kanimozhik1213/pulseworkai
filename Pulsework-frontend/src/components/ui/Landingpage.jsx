@@ -4,8 +4,8 @@ import PulseBackground from "./PulseBackground";
 import RegisterForm from "./RegisterForm";
 import LoginForm from "./LoginForm";
 import Createtaskform from "./Createtaskform";
-import logo from "./logo.png";
-import AppShell from "../dashboard/AppShell";
+import Logo from "./Logo";
+
 const styles = `
 @import url('https://fonts.googleapis.com/css2?family=Pinyon+Script&family=Cormorant+Garamond:wght@500;600;700&family=Jost:wght@300;400;500;600&display=swap');
 
@@ -72,9 +72,6 @@ function LandingPage() {
     setTasks((previousTasks) => [...previousTasks, data]);
     setPage("taskmanager");
   };
-  if (page === "dashboard") {
-  return <AppShell onExit={() => setPage("home")} />;
-}
 
   return (
     <div className="pw">
@@ -83,11 +80,7 @@ function LandingPage() {
       {/* Header */}
       <header className="glass sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 px-6 py-4 md:px-10">
         <h1 className="serif flex items-center gap-3 text-2xl font-bold tracking-[0.2em]">
-          <img
-            src={logo}
-            alt="PulseWorks-AI logo"
-            className="h-10 w-10 rounded-xl object-cover"
-          />
+          <Logo />
           <span>
             PULSEWORKS<span className="text-[#d98aab]">-AI</span>
           </span>
@@ -98,7 +91,6 @@ function LandingPage() {
           <button className="navlink" onClick={() => setPage("features")}>Features</button>
           <button className="btn btn-line" onClick={() => setPage("register")}>Register</button>
           <button className="btn btn-pink" onClick={() => setPage("login")}>Login</button>
-          <button className="btn btn-pink" onClick={() => setPage("dashboard")}>Dashboard</button>
         </nav>
       </header>
 
