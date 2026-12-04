@@ -1,11 +1,13 @@
 import { useState } from "react";
 import {
-  LayoutDashboard, KanbanSquare, UserPlus, LogOut, Globe, LockKeyhole, UserRound,
+  LayoutDashboard, KanbanSquare, UserPlus, UserRound, LogOut, Globe, LockKeyhole,
 } from "lucide-react";
 import { AppProvider, useApp } from "./AppContext";
 import PulseDashboard from "./PulseDashboard";
 import TaskBoard from "./TaskBoard";
 import TeamDirectory from "./TeamDirectory";
+import EmployeeProfile from "./EmployeeProfile";
+import { Avatar } from "./ui";
 import logo from "../ui/logo.png";
 import robot from "../ui/ai-robot.png";
 
@@ -23,7 +25,7 @@ const css = `
 .dash .serif{font-family:'Cormorant Garamond',Georgia,serif}
 .dash .script{font-family:'Pinyon Script',cursive;font-weight:400}
 
-/* ---------- AI background (fixed) ---------- */
+/* ---------- AI background (fixed on every screen) ---------- */
 .d-glow{position:fixed;inset:0;z-index:-4;pointer-events:none;
   background:radial-gradient(45% 55% at 16% 48%,rgba(200,40,190,.32),transparent 70%)}
 .d-robot{position:fixed;z-index:-2;left:-8vw;top:72px;height:calc(100vh - 72px);width:auto;max-width:none;pointer-events:none;
@@ -102,6 +104,7 @@ const NAV = [
   { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "board", label: "Task Board", icon: KanbanSquare },
   { key: "team", label: "Add Employee", icon: UserPlus, managerOnly: true },
+  { key: "profile", label: "My Profile", icon: UserRound, employeeOnly: true },
 ];
 
 /* fixed AI background used on every screen */
@@ -143,11 +146,12 @@ function Brand() {
 }
 
 function LoginScreen({ onExit }) {
-  const { loginManager, loginEmployee } = useApp();
+  const { loginManager, loginEmployee, employeesError } = useApp();
   const [type, setType] = useState("manager");
   const [employeeId, setEmployeeId] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const switchType = (t) => {
     setType(t);
@@ -156,9 +160,17 @@ function LoginScreen({ onExit }) {
     setEmployeeId("");
   };
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    const result = type === "manager" ? loginManager(password) : loginEmployee(employeeId, password);
+    setError("");
+    setBusy(true);
+
+    const result =
+      type === "manager"
+        ? loginManager(password)
+        : await loginEmployee(employeeId, password);
+
+    setBusy(false);
     if (!result.success) setError(result.message);
   };
 
@@ -167,9 +179,11 @@ function LoginScreen({ onExit }) {
       <header className="sticky top-0 z-20 border-b border-[rgba(243,183,211,.12)] bg-[rgba(18,6,15,.82)] backdrop-blur-md">
         <div className="flex items-center justify-between px-4 py-3 md:px-8">
           <Brand />
-          <button className="d-btn-ghost" onClick={onExit}>
-            <Globe size={16} /> Back to website
-          </button>
+          {onExit && (
+            <button className="d-btn-ghost" onClick={onExit}>
+              <Globe size={16} /> Back to website
+            </button>
+          )}
         </div>
       </header>
 
@@ -226,8 +240,13 @@ function LoginScreen({ onExit }) {
             </div>
 
             {error && <p className="ml-3 text-sm text-[#ff9bb8]">{error}</p>}
+            {!error && employeesError && (
+              <p className="ml-3 text-sm text-[#fde68a]">{employeesError}</p>
+            )}
 
-            <button type="submit" className="d-btn mt-1 w-full !py-3">Login</button>
+            <button type="submit" disabled={busy} className="d-btn mt-1 w-full !py-3">
+              {busy ? "Logging in..." : "Login"}
+            </button>
           </form>
 
           <p className="d-muted mt-5 text-center text-xs">
@@ -242,28 +261,63 @@ function LoginScreen({ onExit }) {
 }
 
 function AppContent({ onExit }) {
-  const { role, me, logout } = useApp();
+  const { role, me, logout, employeesLoading, uploadProfileImage } = useApp();
+
   const [page, setPage] = useState("dashboard");
+  const [selectedStatus, setSelectedStatus] = useState("all");
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileMsg, setProfileMsg] = useState("");
+
+  if (employeesLoading) {
+    return (
+      <Frame>
+        <div className="grid min-h-screen place-items-center">
+          <p className="d-muted">Loading workspace...</p>
+        </div>
+      </Frame>
+    );
+  }
 
   if (!role) {
     return (
-      <Frame dim={false}>
+      <Frame>
         <LoginScreen onExit={onExit} />
       </Frame>
     );
   }
 
-  const nav = NAV.filter((n) => !n.managerOnly || role === "manager");
+  const nav = NAV.filter(
+    (n) =>
+      (!n.managerOnly || role === "manager") &&
+      (!n.employeeOnly || role === "employee")
+  );
   const current = nav.some((n) => n.key === page) ? page : "dashboard";
+
+  const handleNavigate = (target, status = "all") => {
+    setSelectedStatus(status);
+    setPage(target);
+  };
 
   const handleLogout = () => {
     logout();
     setPage("dashboard");
   };
 
+  const handleProfileImage = async (file) => {
+    if (!me?.employeeId) return;
+
+    setProfileBusy(true);
+    setProfileMsg("");
+
+    const result = await uploadProfileImage(me.employeeId, file);
+
+    setProfileBusy(false);
+    setProfileMsg(result.success ? "Profile picture updated!" : result.message);
+    setTimeout(() => setProfileMsg(""), 4000);
+  };
+
   return (
     <Frame dim={current !== "dashboard"}>
-      {/* Top horizontal navbar */}
       <header className="sticky top-0 z-20 border-b border-[rgba(243,183,211,.12)] bg-[rgba(18,6,15,.82)] backdrop-blur-md">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 md:px-8">
           <Brand />
@@ -272,7 +326,7 @@ function AppContent({ onExit }) {
             {nav.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
-                onClick={() => setPage(key)}
+                onClick={() => handleNavigate(key)}
                 className={`d-nav ${current === key ? "active" : ""}`}
               >
                 <Icon size={17} className="shrink-0" />
@@ -282,6 +336,16 @@ function AppContent({ onExit }) {
           </nav>
 
           <div className="flex flex-wrap items-center gap-3">
+            {role === "employee" && me && (
+              <Avatar
+                name={me.name}
+                size={40}
+                imageUrl={me.profileImage?.url || ""}
+                editable={!profileBusy}
+                onImageSelect={handleProfileImage}
+              />
+            )}
+
             <div className="hidden text-right sm:block">
               <p className="text-sm font-semibold leading-tight">
                 {role === "manager" ? "Manager" : me?.name}
@@ -289,11 +353,18 @@ function AppContent({ onExit }) {
               <p className="text-xs text-[#d98aab]">
                 {role === "manager" ? "Administrator" : `${me?.role} · ${me?.employeeId}`}
               </p>
+              {profileBusy && <p className="text-xs text-[#c4b5fd]">Uploading...</p>}
+              {profileMsg && (
+                <p className="max-w-[200px] text-xs text-[#c4b5fd]">{profileMsg}</p>
+              )}
             </div>
-            <button className="d-btn-ghost" onClick={onExit} title="Back to website">
-              <Globe size={16} />
-              <span className="hidden lg:inline">Website</span>
-            </button>
+
+            {onExit && (
+              <button className="d-btn-ghost" onClick={onExit} title="Back to website">
+                <Globe size={16} />
+                <span className="hidden lg:inline">Website</span>
+              </button>
+            )}
             <button className="d-btn-ghost" onClick={handleLogout}>
               <LogOut size={16} />
               <span className="hidden sm:inline">Logout</span>
@@ -303,9 +374,18 @@ function AppContent({ onExit }) {
       </header>
 
       <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
-        {current === "dashboard" && <PulseDashboard onNavigate={setPage} />}
-        {current === "board" && <TaskBoard onNavigate={setPage} />}
+        {current === "dashboard" && <PulseDashboard onNavigate={handleNavigate} />}
+
+        {current === "board" && (
+          <TaskBoard
+            selectedStatus={selectedStatus}
+            onShowAll={() => setSelectedStatus("all")}
+            onNavigate={handleNavigate}
+          />
+        )}
+
         {current === "team" && role === "manager" && <TeamDirectory />}
+        {current === "profile" && role === "employee" && <EmployeeProfile />}
       </main>
     </Frame>
   );

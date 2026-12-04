@@ -1,13 +1,21 @@
+
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useApp } from "../dashboard/AppContext";
 
 const loginSchema = z.object({
-  email: z.string().email("Enter a valid email address"),
-  password: z.string().min(6, "Password must contain at least 6 characters"),
+  employeeId: z.string().min(1, "Enter your Employee ID"),
+  password: z.string().min(1, "Enter your password"),
 });
 
 function LoginForm({ onRegister }) {
+  const { loginEmployee, loginManager } = useApp();
+
+  const [loginError, setLoginError] = useState("");
+  const [loading, setLoading] = useState(false);
+
   const {
     register,
     handleSubmit,
@@ -16,8 +24,33 @@ function LoginForm({ onRegister }) {
     resolver: zodResolver(loginSchema),
   });
 
-  const onSubmit = (data) => {
-    console.log("Login Details:", data);
+  const onSubmit = async (data) => {
+    setLoginError("");
+    setLoading(true);
+
+    try {
+      let result;
+
+      // Manager login
+      if (data.employeeId.trim().toLowerCase() === "manager") {
+        result = loginManager(data.password);
+      } else {
+        // Employee login
+        result = await loginEmployee(
+          data.employeeId.trim(),
+          data.password
+        );
+      }
+
+      if (!result.success) {
+        setLoginError(result.message || "Invalid login details.");
+      }
+    } catch (error) {
+      console.error("Login error:", error);
+      setLoginError("Unable to login. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -42,14 +75,14 @@ function LoginForm({ onRegister }) {
 
         <form onSubmit={handleSubmit(onSubmit)} className="mt-8 flex flex-col gap-4">
           <div className="grid gap-2">
-            <label className="fl-label">Email</label>
+            <label className="fl-label">Employee ID</label>
             <input
-              type="email"
-              placeholder="Enter your email"
+              type="text"
+              placeholder="Enter your Employee ID"
               className="fl-field"
-              {...register("email")}
+              {...register("employeeId")}
             />
-            <p className="fl-error">{errors.email?.message}</p>
+            <p className="fl-error">{errors.employeeId?.message}</p>
           </div>
 
           <div className="grid gap-2">
@@ -63,6 +96,12 @@ function LoginForm({ onRegister }) {
             <p className="fl-error">{errors.password?.message}</p>
           </div>
 
+          {loginError && (
+            <p className="fl-error text-center">
+              {loginError}
+            </p>
+          )}
+
           <div className="-mt-2 text-right">
             <button
               type="button"
@@ -75,8 +114,12 @@ function LoginForm({ onRegister }) {
             </button>
           </div>
 
-          <button type="submit" className="fl-submit mt-2">
-            Login
+          <button
+            type="submit"
+            disabled={loading}
+            className="fl-submit mt-2"
+          >
+            {loading ? "Logging in..." : "Login"}
           </button>
         </form>
 

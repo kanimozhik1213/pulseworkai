@@ -1,3 +1,4 @@
+
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -117,14 +118,47 @@
     --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* Global layout fixes */
+
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
+    * {
+        @apply border-border outline-ring/50;
+        box-sizing: border-box;
     }
-  body {
-    @apply bg-background text-foreground;
+
+    html,
+    body,
+    #root {
+        width: 100%;
+        min-height: 100%;
+        margin: 0;
+        padding: 0;
     }
-  html {
-    @apply font-sans;
+
+    html {
+        @apply font-sans;
     }
+
+    body {
+        @apply bg-background text-foreground;
+        overflow-x: hidden;
+    }
+
+    button,
+    input,
+    textarea,
+    select {
+        font: inherit;
+    }
+}
+
+/* PulseWorks landing page full-width support */
+
+.pw {
+    width: 100%;
+    min-width: 0;
+    min-height: 100vh;
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
 }
