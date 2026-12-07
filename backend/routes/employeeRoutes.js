@@ -4,12 +4,51 @@ const router = express.Router();
 
 const employeeController = require("../controller/employeeController");
 
+const {
+  protect,
+  managerOnly,
+  selfOrManager,
+} = require("../middleware/authMiddleware");
+
+// Login
 router.post("/login", employeeController.loginEmployee);
 
-router.get("/", employeeController.getEmployees);
-router.get("/:id", employeeController.getEmployeeById);
-router.post("/", employeeController.createEmployee);
-router.put("/:id", employeeController.updateEmployee);
-router.delete("/:id", employeeController.deleteEmployee);
+// Manager-only routes
+router.get(
+  "/",
+  protect,
+  managerOnly,
+  employeeController.getEmployees
+);
+
+router.post(
+  "/",
+  protect,
+  managerOnly,
+  employeeController.createEmployee
+);
+
+router.put(
+  "/:id",
+  protect,
+  managerOnly,
+  employeeController.updateEmployee
+);
+
+router.delete(
+  "/:id",
+  protect,
+  managerOnly,
+  employeeController.deleteEmployee
+);
+
+// An employee can view their own profile.
+// A manager can view any employee profile.
+router.get(
+  "/:id",
+  protect,
+  selfOrManager,
+  employeeController.getEmployeeById
+);
 
 module.exports = router;

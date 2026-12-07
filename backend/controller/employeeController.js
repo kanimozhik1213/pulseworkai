@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const Employee = require("../models/Employee");
 const File = require("../models/File");
 const cloudinary = require("../config/cloudinaryConfig");
+const generateToken = require("../utils/generateToken");
 
 const {
   byEmployeeId,
@@ -70,8 +71,12 @@ exports.loginEmployee = async (req, res, next) => {
       });
     }
 
+    // Generate JWT token after successful password verification
+    const token = generateToken(employee);
+
     return res.json({
       message: "Login successful.",
+      token,
       employee: cleanEmployee(employee),
     });
   } catch (error) {
@@ -159,6 +164,7 @@ exports.createEmployee = async (req, res, next) => {
       name,
       employeeId,
       role,
+      accountRole: "employee",
       skills: toSkills(req.body.skills),
       password: await bcrypt.hash(password, 10),
     });

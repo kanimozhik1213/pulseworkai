@@ -8,11 +8,12 @@ const Ctx = createContext(null);
 const TASK_KEY = "pulseworks_tasks_v6";
 const ACT_KEY = "pulseworks_activity_v6";
 const SESSION_KEY = "pulseworks_session_v6";
+const TOKEN_KEY = "pulseworks_token_v6";
 
-const MANAGER_PASSWORD = "manager";
+const MANAGER_EMPLOYEE_ID = "manager001";
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
-/* ---------- storage helpers (tasks, activity, session only) ---------- */
+/* ---------- storage helpers ---------- */
 
 const read = (store, key, fallback) => {
   try {
@@ -38,6 +39,7 @@ const formatEmployee = (e) => ({
   name: e.name,
   employeeId: e.employeeId,
   role: e.role,
+  accountRole: e.accountRole || "employee",
   skills: e.skills || [],
   profileImage: {
     url: e.profileImage?.url || "",
@@ -60,6 +62,8 @@ const parseSkills = (skills) =>
         .map((s) => s.trim())
         .filter(Boolean);
 
+/* ---------- provider ---------- */
+
 export function AppProvider({ children }) {
   const [allEmployees, setAllEmployees] = useState([]);
   const [employeesLoading, setEmployeesLoading] = useState(true);
@@ -80,6 +84,42 @@ export function AppProvider({ children }) {
     })
   );
 
+  const [token, setToken] = useState(() =>
+    localStorage.getItem(TOKEN_KEY) || ""
+  );
+
+  /* ---------- save token ---------- */
+
+  useEffect(() => {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  }, [token]);
+
+  /* ---------- attach JWT to API requests ---------- */
+
+  useEffect(() => {
+    const interceptorId = api.interceptors.request.use(
+      (config) => {
+        const currentToken = localStorage.getItem(TOKEN_KEY);
+
+        if (currentToken) {
+          config.headers = config.headers || {};
+          config.headers.Authorization = `Bearer ${currentToken}`;
+        }
+
+        return config;
+      },
+      (error) => Promise.reject(error)
+    );
+
+    return () => {
+      api.interceptors.request.eject(interceptorId);
+    };
+  }, []);
+
   /* ---------- load employees from MongoDB ---------- */
 
   const loadEmployees = async () => {
@@ -99,8 +139,13 @@ export function AppProvider({ children }) {
   };
 
   useEffect(() => {
-    loadEmployees();
-  }, []);
+    if (token) {
+      loadEmployees();
+    } else {
+      setAllEmployees([]);
+      setEmployeesLoading(false);
+    }
+  }, [token]);
 
   useEffect(() => {
     write(localStorage, TASK_KEY, allTasks);
@@ -120,15 +165,15 @@ export function AppProvider({ children }) {
     allEmployees.find((e) => e.id === session.meId) || null;
 
   const role =
-    session.role === "manager"
+    session.role === "manager" && token
       ? "manager"
-      : session.role === "employee" && rawMe
+      : session.role === "employee" && rawMe && token
       ? "employee"
       : null;
 
   const me = rawMe;
 
-  /* ---------- what each role is allowed to see ---------- */
+  /* ---------- what each role can see ---------- */
 
   const employees =
     role === "manager"
@@ -169,22 +214,69 @@ export function AppProvider({ children }) {
       ].slice(0, 50)
     );
 
-  /* ---------- auth ---------- */
+  /* ---------- authentication ---------- */
 
-  const loginManager = (password) => {
-    if (String(password) !== MANAGER_PASSWORD) {
+  const loginManager = async (password) => {
+    const pw = String(password || "");
+
+    if (!pw) {
       return {
         success: false,
-        message: "Incorrect manager password.",
+        message: "Enter your Manager password.",
       };
     }
 
-    setSession({
-      role: "manager",
-      meId: null,
-    });
+    try {
+      const response = await api.post("/employees/login", {
+        employeeId: MANAGER_EMPLOYEE_ID,
+        password: pw,
+      });
 
-    return { success: true };
+      const receivedToken = response.data.token;
+      const employeeData = response.data.employee;
+
+      if (!receivedToken || !employeeData) {
+        return {
+          success: false,
+          message: "Backend did not return a valid login token.",
+        };
+      }
+
+      const manager = formatEmployee(employeeData);
+
+      if (manager.accountRole !== "manager") {
+        return {
+          success: false,
+          message: "This account does not have Manager permission.",
+        };
+      }
+
+      localStorage.setItem(TOKEN_KEY, receivedToken);
+      setToken(receivedToken);
+
+      setAllEmployees((prev) =>
+        prev.some((e) => e.id === manager.id)
+          ? prev.map((e) =>
+              e.id === manager.id ? manager : e
+            )
+          : [...prev, manager]
+      );
+
+      setSession({
+        role: "manager",
+        meId: manager.id,
+      });
+
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(
+          error,
+          "Manager login failed. Check your Employee ID and password."
+        ),
+      };
+    }
   };
 
   const loginEmployee = async (employeeId, password) => {
@@ -204,7 +296,26 @@ export function AppProvider({ children }) {
         password: pw,
       });
 
+      const receivedToken = response.data.token;
+
+      if (!receivedToken || !response.data.employee) {
+        return {
+          success: false,
+          message: "Backend did not return a valid login token.",
+        };
+      }
+
       const employee = formatEmployee(response.data.employee);
+
+      if (employee.accountRole === "manager") {
+        return {
+          success: false,
+          message: "Please use Manager login for this account.",
+        };
+      }
+
+      localStorage.setItem(TOKEN_KEY, receivedToken);
+      setToken(receivedToken);
 
       setAllEmployees((prev) =>
         prev.some((e) => e.id === employee.id)
@@ -231,11 +342,17 @@ export function AppProvider({ children }) {
     }
   };
 
-  const logout = () =>
+  const logout = () => {
+    localStorage.removeItem(TOKEN_KEY);
+    setToken("");
+
     setSession({
       role: null,
       meId: null,
     });
+
+    setAllEmployees([]);
+  };
 
   /* ---------- manager: add employee ---------- */
 
@@ -287,15 +404,12 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(
-          error,
-          "Unable to create employee."
-        ),
+        message: apiMessage(error, "Unable to create employee."),
       };
     }
   };
 
-  /* ---------- manager: UPDATE EMPLOYEE (NEW) ---------- */
+  /* ---------- manager: update employee ---------- */
 
   const updateEmployee = async (id, data) => {
     if (role !== "manager") {
@@ -349,9 +463,7 @@ export function AppProvider({ children }) {
 
       setAllEmployees((prev) =>
         prev.map((employee) =>
-          employee.id === id
-            ? updatedEmployee
-            : employee
+          employee.id === id ? updatedEmployee : employee
         )
       );
 
@@ -401,10 +513,7 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(
-          error,
-          "Unable to update password."
-        ),
+        message: apiMessage(error, "Unable to update password."),
       };
     }
   };
@@ -419,9 +528,7 @@ export function AppProvider({ children }) {
       };
     }
 
-    const employee = allEmployees.find(
-      (e) => e.id === id
-    );
+    const employee = allEmployees.find((e) => e.id === id);
 
     try {
       await api.delete(`/employees/${id}`);
@@ -442,10 +549,7 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(
-          error,
-          "Unable to delete employee."
-        ),
+        message: apiMessage(error, "Unable to delete employee."),
       };
     }
   };
@@ -528,10 +632,7 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(
-          error,
-          "Profile image upload failed."
-        ),
+        message: apiMessage(error, "Profile image upload failed."),
       };
     }
   };
@@ -587,10 +688,7 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(
-          error,
-          "Report upload failed."
-        ),
+        message: apiMessage(error, "Report upload failed."),
       };
     }
   };
@@ -616,10 +714,7 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(
-          error,
-          "Unable to load reports."
-        ),
+        message: apiMessage(error, "Unable to load reports."),
         files: [],
       };
     }
@@ -639,10 +734,7 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(
-          error,
-          "Unable to delete report."
-        ),
+        message: apiMessage(error, "Unable to delete report."),
       };
     }
   };
@@ -770,7 +862,7 @@ export function AppProvider({ children }) {
     );
   };
 
-  /* ---------- PROVIDER ---------- */
+  /* ---------- provider ---------- */
 
   return (
     <Ctx.Provider

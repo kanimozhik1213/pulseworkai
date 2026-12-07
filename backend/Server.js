@@ -19,7 +19,7 @@ app.use("/api/employees", require("./routes/employeeRoutes"));
 app.use("/api/tasks", require("./routes/taskRoutes"));
 app.use("/api/files", require("./routes/fileRoutes"));
 app.use("/api/upload", require("./routes/uploadRoutes"));
-
+app.use("/api/ai", require("./routes/aiRoutes"));
 app.use((err, req, res, next) => {
   console.error(err);
 

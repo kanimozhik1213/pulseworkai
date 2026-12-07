@@ -1,14 +1,15 @@
+
 const jwt = require("jsonwebtoken");
-const User = require("../models/User");
+const Employee = require("../models/Employee");
 
 const protect = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      const error = new Error("Authentication token is required.");
-      error.statusCode = 401;
-      throw error;
+      return res.status(401).json({
+        message: "Access denied. Token required.",
+      });
     }
 
     const token = authHeader.split(" ")[1];
@@ -18,34 +19,56 @@ const protect = async (req, res, next) => {
       audience: "pulseworks-client",
     });
 
-    const user = await User.findById(decoded.id);
+    const employee = await Employee.findById(decoded.id).select("-password");
 
-    if (!user) {
-      const error = new Error("User account not found.");
-      error.statusCode = 401;
-      throw error;
+    if (!employee) {
+      return res.status(401).json({
+        message: "Account not found.",
+      });
     }
 
-    if (!user.isActive) {
-      const error = new Error("Your account has been deactivated.");
-      error.statusCode = 403;
-      throw error;
-    }
-
-    req.user = user;
-
+    req.user = employee;
     next();
   } catch (error) {
-    if (
-      error.name === "JsonWebTokenError" ||
-      error.name === "TokenExpiredError"
-    ) {
-      error.statusCode = 401;
-      error.message = "Invalid or expired token.";
-    }
-
-    next(error);
+    return res.status(401).json({
+      message: "Invalid or expired token.",
+    });
   }
 };
 
-module.exports = { protect };
+const managerOnly = (req, res, next) => {
+  if (!req.user || req.user.accountRole !== "manager") {
+    return res.status(403).json({
+      message: "Access denied. Manager permission required.",
+    });
+  }
+
+  next();
+};
+
+const selfOrManager = (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({
+      message: "Authentication required.",
+    });
+  }
+
+  const requestedId = req.params.id;
+
+  if (
+    req.user.accountRole === "manager" ||
+    req.user._id.toString() === requestedId
+  ) {
+    return next();
+  }
+
+  return res.status(403).json({
+    message: "You can only access your own profile.",
+  });
+};
+
+module.exports = {
+  protect,
+  managerOnly,
+  selfOrManager,
+};

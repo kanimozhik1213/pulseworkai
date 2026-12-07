@@ -16,10 +16,18 @@ const employeeSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Job designation: Developer, Designer, etc.
     role: {
       type: String,
       required: true,
       trim: true,
+    },
+
+    // Login permission: manager or employee
+    accountRole: {
+      type: String,
+      enum: ["manager", "employee"],
+      default: "employee",
     },
 
     skills: {
