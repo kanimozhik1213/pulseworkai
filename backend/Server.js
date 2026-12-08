@@ -1,27 +1,61 @@
-
 require("dotenv").config({
   path: require("path").join(__dirname, "upload", ".env"),
 });
 
+const http = require("http");
 const express = require("express");
 const cors = require("cors");
+const cookieParser = require("cookie-parser");
+
+const logger = require("./config/logger");
+const requestLogger = require("./middleware/requestLogger");
 const connectDB = require("./config/dbConfig");
+const createSocketServer = require("./socket/socket");
+
+const employeeRoutes = require("./routes/employeeRoutes");
+const taskRoutes = require("./routes/taskRoutes");
+const fileRoutes = require("./routes/fileRoutes");
+const notificationRoutes = require("./routes/notificationRoutes");
 
 const app = express();
 
-app.use(cors({
-  origin: process.env.CLIENT_URL || "http://localhost:5173",
-}));
+app.use(
+  cors({
+    origin: "http://localhost:5173",
+    credentials: true,
+  })
+);
 
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
+app.use(requestLogger);
 
-app.use("/api/employees", require("./routes/employeeRoutes"));
-app.use("/api/tasks", require("./routes/taskRoutes"));
-app.use("/api/files", require("./routes/fileRoutes"));
-app.use("/api/upload", require("./routes/uploadRoutes"));
-app.use("/api/ai", require("./routes/aiRoutes"));
+const server = http.createServer(app);
+const io = createSocketServer(server);
+app.set("io", io);
+
+app.use("/api/employees", employeeRoutes);
+app.use("/api/tasks", taskRoutes);
+app.use("/api/files", fileRoutes);
+app.use("/api/notifications", notificationRoutes);
+
+// 404 for unknown API routes
+app.use("/api", (req, res) => {
+  logger.warn("Route not found", { method: req.method, url: req.originalUrl });
+  res.status(404).json({ message: "Route not found." });
+});
+
+// Error handler (must be after the routes)
 app.use((err, req, res, next) => {
-  console.error(err);
+  logger.error(err.message, {
+    stack: err.stack,
+    method: req.method,
+    url: req.originalUrl,
+    user: req.user
+      ? { id: String(req.user._id), role: req.user.accountRole }
+      : undefined,
+  });
 
   if (err.name === "MulterError") {
     return res.status(400).json({
@@ -48,14 +82,16 @@ app.use((err, req, res, next) => {
   });
 });
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 5000;
 
-const startServer = async () => {
-  await connectDB();
-
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
+connectDB()
+  .then(() => {
+    logger.info("MongoDB connected");
+    server.listen(PORT, () => {
+      logger.info(`Server running on port ${PORT}`);
+    });
+  })
+  .catch((error) => {
+    logger.error("Database connection failed", { stack: error.stack });
+    process.exit(1);
   });
-};
-
-startServer();

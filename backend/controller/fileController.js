@@ -1,6 +1,7 @@
 const Employee = require("../models/Employee");
 const File = require("../models/File");
 const cloudinary = require("../config/cloudinaryConfig");
+const logger = require("../config/logger");
 const { byEmployeeId, cleanEmployee } = require("../utils/employeeHelpers");
 
 const uploadToCloudinary = (buffer, options) =>
@@ -12,7 +13,12 @@ const uploadToCloudinary = (buffer, options) =>
       .end(buffer);
   });
 
-// POST /api/files/profile/:employeeId  (employee profile picture)
+// Check whether the logged-in user can access this employee.
+const canAccessEmployee = (req, employee) =>
+  req.user.accountRole === "manager" ||
+  req.user.employeeId === employee.employeeId;
+
+// PROFILE IMAGE UPLOAD
 exports.uploadProfileImage = async (req, res, next) => {
   try {
     if (!req.file) {
@@ -33,6 +39,12 @@ exports.uploadProfileImage = async (req, res, next) => {
       return res.status(404).json({ message: "Employee not found." });
     }
 
+    if (!canAccessEmployee(req, employee)) {
+      return res
+        .status(403)
+        .json({ message: "You cannot update this employee's profile." });
+    }
+
     const result = await uploadToCloudinary(req.file.buffer, {
       folder: "pulseworks/profiles",
       resource_type: "image",
@@ -43,14 +55,15 @@ exports.uploadProfileImage = async (req, res, next) => {
 
     const oldPublicId = employee.profileImage?.publicId;
 
-    // save the Cloudinary URL in MongoDB
     employee.profileImage = {
       url: result.secure_url,
       publicId: result.public_id,
     };
+
     await employee.save();
 
     await File.deleteMany({ employee: employee._id, fileType: "profile" });
+
     await File.create({
       filename: result.public_id,
       originalName: req.file.originalname,
@@ -61,14 +74,22 @@ exports.uploadProfileImage = async (req, res, next) => {
       mimetype: req.file.mimetype,
       fileType: "profile",
       employee: employee._id,
-      uploadedBy: employee.employeeId,
+      uploadedBy: req.user.employeeId,
     });
 
     if (oldPublicId) {
       cloudinary.uploader.destroy(oldPublicId).catch(() => {});
     }
 
-    res.json({
+    logger.info("Profile image uploaded", {
+      type: "audit",
+      action: "profile_upload",
+      employeeId: employee.employeeId,
+      publicId: result.public_id,
+      by: req.user.employeeId,
+    });
+
+    res.status(200).json({
       message: "Profile picture uploaded successfully.",
       profileImage: employee.profileImage,
       employee: cleanEmployee(employee),
@@ -78,7 +99,7 @@ exports.uploadProfileImage = async (req, res, next) => {
   }
 };
 
-// POST /api/files/document/:employeeId  (manager uploads a report)
+// MANAGER UPLOADS EMPLOYEE REPORT
 exports.uploadEmployeeDocument = async (req, res, next) => {
   try {
     if (!req.file) {
@@ -108,7 +129,15 @@ exports.uploadEmployeeDocument = async (req, res, next) => {
       mimetype: req.file.mimetype,
       fileType: "document",
       employee: employee._id,
-      uploadedBy: "manager",
+      uploadedBy: req.user.employeeId,
+    });
+
+    logger.info("Report uploaded", {
+      type: "audit",
+      action: "report_upload",
+      employeeId: employee.employeeId,
+      file: req.file.originalname,
+      by: req.user.employeeId,
     });
 
     res.status(201).json({
@@ -120,7 +149,7 @@ exports.uploadEmployeeDocument = async (req, res, next) => {
   }
 };
 
-// GET /api/files/employee/:employeeId  (reports of one employee)
+// GET EMPLOYEE REPORTS
 exports.getEmployeeDocuments = async (req, res, next) => {
   try {
     const employee = await Employee.findOne(
@@ -131,18 +160,26 @@ exports.getEmployeeDocuments = async (req, res, next) => {
       return res.status(404).json({ message: "Employee not found." });
     }
 
+    if (!canAccessEmployee(req, employee)) {
+      return res
+        .status(403)
+        .json({ message: "You cannot access another employee's reports." });
+    }
+
     const files = await File.find({
       employee: employee._id,
       fileType: "document",
-    }).sort({ createdAt: -1 });
+    })
+      .sort({ createdAt: -1 })
+      .select("-__v");
 
-    res.json({ files });
+    res.status(200).json({ success: true, files });
   } catch (error) {
     next(error);
   }
 };
 
-// DELETE /api/files/:id
+// DELETE FILE - MANAGER ONLY
 exports.deleteFile = async (req, res, next) => {
   try {
     const file = await File.findById(req.params.id);
@@ -152,8 +189,12 @@ exports.deleteFile = async (req, res, next) => {
     }
 
     await cloudinary.uploader
-      .destroy(file.publicId, { resource_type: file.resourceType || "image" })
-      .catch(() => {});
+      .destroy(file.publicId, {
+        resource_type: file.resourceType || "image",
+      })
+      .catch((error) => {
+        logger.error("Cloudinary delete error", { message: error.message });
+      });
 
     if (file.fileType === "profile" && file.employee) {
       await Employee.findByIdAndUpdate(file.employee, {
@@ -163,7 +204,17 @@ exports.deleteFile = async (req, res, next) => {
 
     await file.deleteOne();
 
-    res.json({ message: "File deleted successfully." });
+    logger.info("File deleted", {
+      type: "audit",
+      action: "file_delete",
+      fileId: String(file._id),
+      by: req.user.employeeId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "File deleted successfully.",
+    });
   } catch (error) {
     next(error);
   }

@@ -1,7 +1,16 @@
-import { useState } from "react";
+
+import { useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
 import {
-  LayoutDashboard, KanbanSquare, UserPlus, UserRound, LogOut, Globe, LockKeyhole,
+  LayoutDashboard,
+  KanbanSquare,
+  UserPlus,
+  UserRound,
+  LogOut,
+  Globe,
+  LockKeyhole,
 } from "lucide-react";
+
 import { AppProvider, useApp } from "./AppContext";
 import PulseDashboard from "./PulseDashboard";
 import TaskBoard from "./TaskBoard";
@@ -10,6 +19,7 @@ import EmployeeProfile from "./EmployeeProfile";
 import { Avatar } from "./ui";
 import logo from "../ui/logo.png";
 import robot from "../ui/ai-robot.png";
+import NotificationCenter from "./NotificationCenter";
 
 const PULSE_PATH =
   "M0 100 H140 L160 100 L172 60 L184 100 L200 100 " +
@@ -25,7 +35,6 @@ const css = `
 .dash .serif{font-family:'Cormorant Garamond',Georgia,serif}
 .dash .script{font-family:'Pinyon Script',cursive;font-weight:400}
 
-/* ---------- AI background (fixed on every screen) ---------- */
 .d-glow{position:fixed;inset:0;z-index:-4;pointer-events:none;
   background:radial-gradient(45% 55% at 16% 48%,rgba(200,40,190,.32),transparent 70%)}
 .d-robot{position:fixed;z-index:-2;left:-8vw;top:72px;height:calc(100vh - 72px);width:auto;max-width:none;pointer-events:none;
@@ -49,7 +58,6 @@ const css = `
 @media (max-width:900px){.d-robot{opacity:.25;left:0}.d-robot.dim{opacity:.15}}
 @media (prefers-reduced-motion:reduce){.d-fly{animation:none}.d-fly--glow,.d-fly--long,.d-fly--mid{display:none}}
 
-/* ---------- common ---------- */
 .d-muted{color:#c9a5b6}
 .d-panel{background:rgba(24,9,20,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
   border:1px solid rgba(243,183,211,.18);border-radius:20px;box-shadow:0 14px 34px rgba(0,0,0,.35)}
@@ -94,7 +102,6 @@ const css = `
 .d-card{border-radius:16px;padding:.85rem;background:rgba(34,13,28,.88);border:1px solid rgba(243,183,211,.16);transition:transform .15s,border-color .15s}
 .d-card:hover{border-color:rgba(255,77,157,.5);transform:translateY(-2px)}
 
-/* ---------- top nav ---------- */
 .d-nav{display:inline-flex;align-items:center;gap:.5rem;border-radius:999px;padding:.5rem 1.05rem;color:#e8cfdc;cursor:pointer;font-weight:500;transition:background .15s,box-shadow .15s}
 .d-nav:hover{background:rgba(243,183,211,.1)}
 .d-nav.active{background:#b8386d;color:#fff;box-shadow:0 0 18px rgba(255,77,157,.4)}
@@ -107,25 +114,33 @@ const NAV = [
   { key: "profile", label: "My Profile", icon: UserRound, employeeOnly: true },
 ];
 
-/* fixed AI background used on every screen */
+/* Fixed AI background used on every screen */
 function Frame({ dim, children }) {
   return (
     <div className="dash">
       <style>{css}</style>
 
       <div className="d-glow" aria-hidden="true" />
-      <svg className="d-pulse" viewBox="100 0 1100 190" preserveAspectRatio="none" aria-hidden="true">
+
+      <svg
+        className="d-pulse"
+        viewBox="100 0 1100 190"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
         <defs>
           <filter id="dBlur" x="-5%" y="-60%" width="110%" height="220%">
             <feGaussianBlur stdDeviation="7" />
           </filter>
         </defs>
+
         <path d={PULSE_PATH} className="d-track" />
         <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--glow" filter="url(#dBlur)" />
         <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--long" />
         <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--mid" />
         <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--head" />
       </svg>
+
       <img src={robot} alt="" className={`d-robot ${dim ? "dim" : ""}`} />
       <div className="d-shade" aria-hidden="true" />
 
@@ -137,7 +152,11 @@ function Frame({ dim, children }) {
 function Brand() {
   return (
     <div className="flex items-center gap-3">
-      <img src={logo} alt="PulseWorks-AI" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
+      <img
+        src={logo}
+        alt="PulseWorks-AI"
+        className="h-10 w-10 shrink-0 rounded-xl object-cover"
+      />
       <span className="serif hidden text-xl font-bold tracking-[0.18em] sm:inline">
         PULSEWORKS<span className="text-[#d98aab]">-AI</span>
       </span>
@@ -147,6 +166,7 @@ function Brand() {
 
 function LoginScreen({ onExit }) {
   const { loginManager, loginEmployee, employeesError } = useApp();
+
   const [type, setType] = useState("manager");
   const [employeeId, setEmployeeId] = useState("");
   const [password, setPassword] = useState("");
@@ -167,11 +187,14 @@ function LoginScreen({ onExit }) {
 
     const result =
       type === "manager"
-        ? loginManager(password)
+        ? await loginManager(password)
         : await loginEmployee(employeeId, password);
 
     setBusy(false);
-    if (!result.success) setError(result.message);
+
+    if (!result.success) {
+      setError(result.message);
+    }
   };
 
   return (
@@ -179,6 +202,7 @@ function LoginScreen({ onExit }) {
       <header className="sticky top-0 z-20 border-b border-[rgba(243,183,211,.12)] bg-[rgba(18,6,15,.82)] backdrop-blur-md">
         <div className="flex items-center justify-between px-4 py-3 md:px-8">
           <Brand />
+
           {onExit && (
             <button className="d-btn-ghost" onClick={onExit}>
               <Globe size={16} /> Back to website
@@ -188,12 +212,21 @@ function LoginScreen({ onExit }) {
       </header>
 
       <main className="flex min-h-[calc(100vh-72px)] items-center justify-center px-4 py-10 md:justify-end md:pr-[8vw]">
-        <div className="d-panel w-full max-w-md p-8 md:p-10" style={{ background: "rgba(18,6,15,.82)" }}>
-          <p className="text-center text-xs tracking-[0.3em] text-[#d98aab]">PULSEWORKS-AI</p>
+        <div
+          className="d-panel w-full max-w-md p-8 md:p-10"
+          style={{ background: "rgba(18,6,15,.82)" }}
+        >
+          <p className="text-center text-xs tracking-[0.3em] text-[#d98aab]">
+            PULSEWORKS-AI
+          </p>
+
           <h2 className="serif mt-2 text-center text-4xl font-semibold leading-tight">
             Welcome <span className="script text-5xl text-[#f3b7d3]">Back</span>
           </h2>
-          <p className="d-muted mt-3 text-center text-sm">Sign in to continue to your workspace.</p>
+
+          <p className="d-muted mt-3 text-center text-sm">
+            Sign in to continue to your workspace.
+          </p>
 
           <div className="mt-6 grid grid-cols-2 gap-1 rounded-full border border-[#d98aab]/50 p-1">
             {[
@@ -205,7 +238,9 @@ function LoginScreen({ onExit }) {
                 type="button"
                 onClick={() => switchType(key)}
                 className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-sm font-semibold transition ${
-                  type === key ? "bg-[#b8386d] text-white" : "text-[#f3b7d3]"
+                  type === key
+                    ? "bg-[#b8386d] text-white"
+                    : "text-[#f3b7d3]"
                 }`}
               >
                 <Icon size={15} /> {label}
@@ -223,6 +258,7 @@ function LoginScreen({ onExit }) {
                   value={employeeId}
                   onChange={(e) => setEmployeeId(e.target.value)}
                   autoComplete="username"
+                  required
                 />
               </div>
             )}
@@ -236,15 +272,23 @@ function LoginScreen({ onExit }) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
+                required
               />
             </div>
 
-            {error && <p className="ml-3 text-sm text-[#ff9bb8]">{error}</p>}
+            {error && (
+              <p className="ml-3 text-sm text-[#ff9bb8]">{error}</p>
+            )}
+
             {!error && employeesError && (
               <p className="ml-3 text-sm text-[#fde68a]">{employeesError}</p>
             )}
 
-            <button type="submit" disabled={busy} className="d-btn mt-1 w-full !py-3">
+            <button
+              type="submit"
+              disabled={busy}
+              className="d-btn mt-1 w-full !py-3"
+            >
               {busy ? "Logging in..." : "Login"}
             </button>
           </form>
@@ -261,12 +305,42 @@ function LoginScreen({ onExit }) {
 }
 
 function AppContent({ onExit }) {
-  const { role, me, logout, employeesLoading, uploadProfileImage } = useApp();
+  const {
+    role,
+    me,
+    logout,
+    employeesLoading,
+    uploadProfileImage,
+  } = useApp();
 
-  const [page, setPage] = useState("dashboard");
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Open Task Board when manager visits the create-task URL.
+  const [page, setPage] = useState(
+    location.pathname === "/manager/createtask"
+      ? "board"
+      : "dashboard"
+  );
+
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
+
+  // Role-based URL protection.
+  useEffect(() => {
+    if (location.pathname === "/manager/createtask") {
+      if (role === "employee") {
+        navigate("/dashboard", { replace: true });
+      } else if (role === "manager") {
+        setPage("board");
+      }
+    }
+
+    if (location.pathname === "/employee/createtask") {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [location.pathname, role, navigate]);
 
   if (employeesLoading) {
     return (
@@ -291,7 +365,10 @@ function AppContent({ onExit }) {
       (!n.managerOnly || role === "manager") &&
       (!n.employeeOnly || role === "employee")
   );
-  const current = nav.some((n) => n.key === page) ? page : "dashboard";
+
+  const current = nav.some((n) => n.key === page)
+    ? page
+    : "dashboard";
 
   const handleNavigate = (target, status = "all") => {
     setSelectedStatus(status);
@@ -301,6 +378,7 @@ function AppContent({ onExit }) {
   const handleLogout = () => {
     logout();
     setPage("dashboard");
+    navigate("/dashboard", { replace: true });
   };
 
   const handleProfileImage = async (file) => {
@@ -312,7 +390,10 @@ function AppContent({ onExit }) {
     const result = await uploadProfileImage(me.employeeId, file);
 
     setProfileBusy(false);
-    setProfileMsg(result.success ? "Profile picture updated!" : result.message);
+    setProfileMsg(
+      result.success ? "Profile picture updated!" : result.message
+    );
+
     setTimeout(() => setProfileMsg(""), 4000);
   };
 
@@ -350,21 +431,40 @@ function AppContent({ onExit }) {
               <p className="text-sm font-semibold leading-tight">
                 {role === "manager" ? "Manager" : me?.name}
               </p>
+
               <p className="text-xs text-[#d98aab]">
-                {role === "manager" ? "Administrator" : `${me?.role} · ${me?.employeeId}`}
+                {role === "manager"
+                  ? "Administrator"
+                  : `${me?.role} · ${me?.employeeId}`}
               </p>
-              {profileBusy && <p className="text-xs text-[#c4b5fd]">Uploading...</p>}
+
+              {profileBusy && (
+                <p className="text-xs text-[#c4b5fd]">Uploading...</p>
+              )}
+
               {profileMsg && (
-                <p className="max-w-[200px] text-xs text-[#c4b5fd]">{profileMsg}</p>
+                <p className="max-w-[200px] text-xs text-[#c4b5fd]">
+                  {profileMsg}
+                </p>
               )}
             </div>
 
+            {/* ADDED: Notification bell and notification panel */}
+            <NotificationCenter
+              onOpenBoard={() => handleNavigate("board")}
+            />
+
             {onExit && (
-              <button className="d-btn-ghost" onClick={onExit} title="Back to website">
+              <button
+                className="d-btn-ghost"
+                onClick={onExit}
+                title="Back to website"
+              >
                 <Globe size={16} />
                 <span className="hidden lg:inline">Website</span>
               </button>
             )}
+
             <button className="d-btn-ghost" onClick={handleLogout}>
               <LogOut size={16} />
               <span className="hidden sm:inline">Logout</span>
@@ -374,7 +474,9 @@ function AppContent({ onExit }) {
       </header>
 
       <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
-        {current === "dashboard" && <PulseDashboard onNavigate={handleNavigate} />}
+        {current === "dashboard" && (
+          <PulseDashboard onNavigate={handleNavigate} />
+        )}
 
         {current === "board" && (
           <TaskBoard
@@ -384,8 +486,13 @@ function AppContent({ onExit }) {
           />
         )}
 
-        {current === "team" && role === "manager" && <TeamDirectory />}
-        {current === "profile" && role === "employee" && <EmployeeProfile />}
+        {current === "team" && role === "manager" && (
+          <TeamDirectory />
+        )}
+
+        {current === "profile" && role === "employee" && (
+          <EmployeeProfile />
+        )}
       </main>
     </Frame>
   );

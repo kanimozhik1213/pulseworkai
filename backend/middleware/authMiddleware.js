@@ -1,74 +1,70 @@
-
 const jwt = require("jsonwebtoken");
 const Employee = require("../models/Employee");
 
 const protect = async (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization;
+    const managerToken = req.cookies?.managerToken;
+    const employeeToken = req.cookies?.employeeToken;
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    if (managerToken && employeeToken) {
       return res.status(401).json({
-        message: "Access denied. Token required.",
+        message: "Invalid authentication state. Please login again.",
       });
     }
 
-    const token = authHeader.split(" ")[1];
+    const token = managerToken || employeeToken;
+
+    if (!token) {
+      return res.status(401).json({
+        message: "Not authorized. Please login.",
+      });
+    }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET, {
       issuer: "pulseworks-api",
       audience: "pulseworks-client",
     });
 
-    const employee = await Employee.findById(decoded.id).select("-password");
+    const employee = await Employee.findById(decoded.id)
+      .select("-password")
+      .lean();
 
     if (!employee) {
-      return res.status(401).json({
-        message: "Account not found.",
-      });
+      return res.status(401).json({ message: "Account not found." });
+    }
+
+    if (employee.accountRole === "manager" && !managerToken) {
+      return res.status(403).json({ message: "Manager cookie required." });
+    }
+
+    if (employee.accountRole !== "manager" && !employeeToken) {
+      return res.status(403).json({ message: "Employee cookie required." });
     }
 
     req.user = employee;
     next();
   } catch (error) {
     return res.status(401).json({
-      message: "Invalid or expired token.",
+      message: "Invalid or expired authentication.",
     });
   }
 };
 
 const managerOnly = (req, res, next) => {
-  if (!req.user || req.user.accountRole !== "manager") {
-    return res.status(403).json({
-      message: "Access denied. Manager permission required.",
-    });
+  if (req.user?.accountRole !== "manager") {
+    return res.status(403).json({ message: "Manager access required." });
   }
-
   next();
 };
 
 const selfOrManager = (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({
-      message: "Authentication required.",
-    });
+  const isManager = req.user?.accountRole === "manager";
+  const isSelf = String(req.user?._id) === String(req.params.id);
+
+  if (!isManager && !isSelf) {
+    return res.status(403).json({ message: "Access denied." });
   }
-
-  const requestedId = req.params.id;
-
-  if (
-    req.user.accountRole === "manager" ||
-    req.user._id.toString() === requestedId
-  ) {
-    return next();
-  }
-
-  return res.status(403).json({
-    message: "You can only access your own profile.",
-  });
+  next();
 };
 
-module.exports = {
-  protect,
-  managerOnly,
-  selfOrManager,
-};
+module.exports = { protect, managerOnly, selfOrManager };

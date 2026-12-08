@@ -10,10 +10,16 @@ const {
   selfOrManager,
 } = require("../middleware/authMiddleware");
 
-// Login
+// ======================================
+// PUBLIC ROUTE - EMPLOYEE / MANAGER LOGIN
+// ======================================
 router.post("/login", employeeController.loginEmployee);
 
-// Manager-only routes
+// ======================================
+// MANAGER-ONLY ROUTES
+// ======================================
+
+// Get all employees
 router.get(
   "/",
   protect,
@@ -21,13 +27,17 @@ router.get(
   employeeController.getEmployees
 );
 
+// Create employee
 router.post(
   "/",
   protect,
   managerOnly,
   employeeController.createEmployee
 );
-
+router.post("/login", employeeController.loginEmployee);
+router.post("/logout", employeeController.logoutEmployee);
+router.get("/me", protect, employeeController.getCurrentEmployee);
+// Update employee
 router.put(
   "/:id",
   protect,
@@ -35,6 +45,7 @@ router.put(
   employeeController.updateEmployee
 );
 
+// Delete employee
 router.delete(
   "/:id",
   protect,
@@ -42,8 +53,11 @@ router.delete(
   employeeController.deleteEmployee
 );
 
-// An employee can view their own profile.
-// A manager can view any employee profile.
+// ======================================
+// PROTECTED PROFILE ROUTE
+// Manager can view anyone.
+// Employee can view only their own profile.
+// ======================================
 router.get(
   "/:id",
   protect,

@@ -10,7 +10,13 @@ const iso = (n = 0) => {
 export const futureDate = iso;
 export const today = () => iso(0);
 
-export const STATUS_LABEL = { todo: "To-Do", inprogress: "In Progress", done: "Done" };
+export const STATUS_LABEL = {
+  todo: "To-Do",
+  inprogress: "In Progress",
+  pending_approval: "Pending Approval",
+  revision_requested: "Correction Requested",
+  done: "Done",
+};
 
 /* ---------- helpers ---------- */
 export const getAssigneeId = (t) => t.assignedTo ?? t.assigneeId ?? null;

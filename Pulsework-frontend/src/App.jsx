@@ -11,20 +11,27 @@ function App() {
   return (
     <>
       <Routes>
-        {/* Landing page */}
         <Route path="/" element={<Landingpage />} />
-
-        {/* Login page */}
         <Route path="/login" element={<LoginForm />} />
 
-        {/* Main PulseWorks application */}
         <Route path="/dashboard" element={<AppShell />} />
 
-        {/* Default route */}
+        {/* Only the manager can access this route.
+            AppShell checks the logged-in role. */}
+        <Route
+          path="/manager/createtask"
+          element={<AppShell />}
+        />
+
+        {/* Employees cannot access the create-task route. */}
+        <Route
+          path="/employee/createtask"
+          element={<Navigate to="/dashboard" replace />}
+        />
+
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 
-      {/* Floating AI Chatbot */}
       <AIChatbot />
     </>
   );
