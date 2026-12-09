@@ -1,7 +1,7 @@
 
 const bcrypt = require("bcryptjs");
 const Employee = require("../models/Employee");
-const File = require("../models/File");
+const File = require("../models/file");
 const cloudinary = require("../config/cloudinaryConfig");
 const generateToken = require("../utils/generateToken");
 const logger = require("../config/logger");
