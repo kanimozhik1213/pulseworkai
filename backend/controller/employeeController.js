@@ -1,11 +1,18 @@
+
 const bcrypt = require("bcryptjs");
 const Employee = require("../models/Employee");
-const File = require("../models/file");
+const File = require("../models/File");
 const cloudinary = require("../config/cloudinaryConfig");
 const generateToken = require("../utils/generateToken");
 const logger = require("../config/logger");
+const { notifyAllManagers } = require("../utils/sendNotification");
+const { validatePassword } = require("../utils/passwordPolicy");
 
 const { byEmployeeId, cleanEmployee } = require("../utils/employeeHelpers");
+
+// Account lock: 4 wrong passwords -> locked for 2 minutes
+const MAX_FAILED_ATTEMPTS = 4;
+const LOCK_MINUTES = 2;
 
 // Check whether the password is already bcrypt hashed
 const isHashed = (value) => /^\$2[aby]\$/.test(value || "");
@@ -19,13 +26,32 @@ const toSkills = (skills) =>
         .map((s) => s.trim())
         .filter(Boolean);
 
-// Cookie configuration
+// Cookie configuration for Vercel frontend + Render backend
 const cookieOptions = {
   httpOnly: true,
-  secure: false, // localhost development
-  sameSite: "lax",
+  secure: true,
+  sameSite: "none",
   maxAge: 7 * 24 * 60 * 60 * 1000,
   path: "/",
+};
+
+// Never send lock counters to the browser
+const safeEmployee = (employee) => {
+  const clean = cleanEmployee(employee);
+
+  if (!clean) return null;
+
+  delete clean.failedLoginAttempts;
+  delete clean.lockUntil;
+
+  return clean;
+};
+
+const formatWait = (seconds) => {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+
+  return m > 0 ? `${m} min ${s} sec` : `${s} sec`;
 };
 
 // POST /api/employees/login
@@ -35,9 +61,9 @@ exports.loginEmployee = async (req, res, next) => {
     const password = String(req.body.password || "");
 
     if (!employeeId || !password) {
-      return res
-        .status(400)
-        .json({ message: "Enter your Employee ID and password." });
+      return res.status(400).json({
+        message: "Enter your Employee ID and password.",
+      });
     }
 
     const employee = await Employee.findOne(byEmployeeId(employeeId));
@@ -51,9 +77,28 @@ exports.loginEmployee = async (req, res, next) => {
         ip: req.ip,
       });
 
-      return res
-        .status(401)
-        .json({ message: "Invalid Employee ID or password." });
+      return res.status(401).json({
+        message: "Invalid Employee ID or password.",
+      });
+    }
+
+    if (employee.lockUntil && employee.lockUntil > new Date()) {
+      const seconds = Math.ceil(
+        (employee.lockUntil - Date.now()) / 1000
+      );
+
+      logger.warn("Login blocked", {
+        type: "audit",
+        action: "login_blocked",
+        employeeId: employee.employeeId,
+        reason: "account_locked",
+        ip: req.ip,
+      });
+
+      return res.status(429).json({
+        message: `Too many wrong attempts. Try again in ${formatWait(seconds)}.`,
+        retryAfterSeconds: seconds,
+      });
     }
 
     let valid = false;
@@ -61,7 +106,6 @@ exports.loginEmployee = async (req, res, next) => {
     if (isHashed(employee.password)) {
       valid = await bcrypt.compare(password, employee.password);
     } else {
-      // Support old plain-text passwords and upgrade them
       valid = employee.password === password;
 
       if (valid) {
@@ -71,26 +115,94 @@ exports.loginEmployee = async (req, res, next) => {
     }
 
     if (!valid) {
+      employee.failedLoginAttempts =
+        (employee.failedLoginAttempts || 0) + 1;
+
+      if (employee.failedLoginAttempts >= MAX_FAILED_ATTEMPTS) {
+        employee.lockUntil = new Date(
+          Date.now() + LOCK_MINUTES * 60 * 1000
+        );
+
+        employee.failedLoginAttempts = 0;
+        await employee.save();
+
+        logger.warn("Account locked", {
+          type: "audit",
+          action: "account_locked",
+          employeeId: employee.employeeId,
+          minutes: LOCK_MINUTES,
+          ip: req.ip,
+        });
+
+        return res.status(429).json({
+          message: `Too many wrong attempts. Account locked for ${LOCK_MINUTES} minutes.`,
+          retryAfterSeconds: LOCK_MINUTES * 60,
+        });
+      }
+
+      await employee.save();
+
       logger.warn("Login failed", {
         type: "audit",
         action: "login_failed",
         employeeId,
         reason: "wrong_password",
+        attempts: employee.failedLoginAttempts,
         ip: req.ip,
       });
 
-      return res
-        .status(401)
-        .json({ message: "Invalid Employee ID or password." });
+      const left =
+        MAX_FAILED_ATTEMPTS - employee.failedLoginAttempts;
+
+      return res.status(401).json({
+        message: `Invalid Employee ID or password. ${left} attempt(s) left.`,
+      });
+    }
+
+    // Clear failed login counters
+    if (employee.failedLoginAttempts || employee.lockUntil) {
+      employee.failedLoginAttempts = 0;
+      employee.lockUntil = null;
+      await employee.save();
+    }
+
+    if (employee.approvalStatus === "pending") {
+      logger.warn("Login blocked", {
+        type: "audit",
+        action: "login_blocked",
+        employeeId: employee.employeeId,
+        reason: "pending_approval",
+        ip: req.ip,
+      });
+
+      return res.status(403).json({
+        message: "Your registration is waiting for manager approval.",
+      });
+    }
+
+    if (employee.approvalStatus === "rejected") {
+      return res.status(403).json({
+        message: "Your registration was not approved.",
+      });
     }
 
     const token = generateToken(employee);
 
-    res.clearCookie("managerToken", { ...cookieOptions, maxAge: undefined });
-    res.clearCookie("employeeToken", { ...cookieOptions, maxAge: undefined });
+    // Clear previous authentication cookies
+    res.clearCookie("managerToken", {
+      ...cookieOptions,
+      maxAge: undefined,
+    });
+
+    res.clearCookie("employeeToken", {
+      ...cookieOptions,
+      maxAge: undefined,
+    });
 
     const cookieName =
-      employee.accountRole === "manager" ? "managerToken" : "employeeToken";
+      employee.accountRole === "manager"
+        ? "managerToken"
+        : "employeeToken";
 
     res.cookie(cookieName, token, cookieOptions);
 
@@ -105,9 +217,105 @@ exports.loginEmployee = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: "Login successful.",
-      employee: cleanEmployee(employee),
+      token,
+      employee: safeEmployee(employee),
     });
   } catch (error) {
+    next(error);
+  }
+};
+
+// POST /api/employees/register
+exports.registerEmployee = async (req, res, next) => {
+  try {
+    const name = String(req.body.name || "").trim();
+    const employeeId = String(req.body.employeeId || "").trim();
+    const role = String(req.body.role || "").trim();
+    const password = String(req.body.password || "");
+
+    if (!name || !employeeId || !role || !password) {
+      return res.status(400).json({
+        message: "Fill in all required fields.",
+      });
+    }
+
+    if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
+      return res.status(400).json({
+        message:
+          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
+      });
+    }
+
+    if (employeeId.toLowerCase().startsWith("manager")) {
+      return res.status(400).json({
+        message: "This Employee ID is not available.",
+      });
+    }
+
+    const passwordError = validatePassword(password);
+
+    if (passwordError) {
+      return res.status(400).json({
+        message: passwordError,
+      });
+    }
+
+    if (await Employee.exists(byEmployeeId(employeeId))) {
+      return res.status(409).json({
+        message: "This Employee ID already exists.",
+      });
+    }
+
+    const employee = await Employee.create({
+      name,
+      employeeId,
+      role,
+      accountRole: "employee",
+      approvalStatus: "pending",
+      skills: toSkills(req.body.skills),
+      password: await bcrypt.hash(password, 10),
+    });
+
+    logger.info("Employee registered", {
+      type: "audit",
+      action: "employee_register",
+      newEmployeeId: employee.employeeId,
+      ip: req.ip,
+    });
+
+    res.status(201).json({
+      message:
+        "Registration submitted. You can log in after the manager approves your account.",
+    });
+
+    const io = req.app.get("io");
+
+    Promise.resolve()
+      .then(async () => {
+        const managers = await Employee.find({
+          accountRole: "manager",
+        })
+          .select("name employeeId accountRole")
+          .lean();
+
+        await notifyAllManagers(io, managers, {
+          title: "New registration",
+          message: `${name} (${employeeId}) is waiting for your approval`,
+          type: "employee_registered",
+        });
+      })
+      .catch((error) =>
+        logger.error("Registration notification error", {
+          message: error.message,
+        })
+      );
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "This Employee ID already exists.",
+      });
+    }
+
     next(error);
   }
 };
@@ -115,8 +323,15 @@ exports.loginEmployee = async (req, res, next) => {
 // POST /api/employees/logout
 exports.logoutEmployee = async (req, res, next) => {
   try {
-    res.clearCookie("managerToken", { ...cookieOptions, maxAge: undefined });
-    res.clearCookie("employeeToken", { ...cookieOptions, maxAge: undefined });
+    res.clearCookie("managerToken", {
+      ...cookieOptions,
+      maxAge: undefined,
+    });
+
+    res.clearCookie("employeeToken", {
+      ...cookieOptions,
+      maxAge: undefined,
+    });
 
     logger.info("Logout", {
       type: "audit",
@@ -124,9 +339,10 @@ exports.logoutEmployee = async (req, res, next) => {
       employeeId: req.user?.employeeId,
     });
 
-    return res
-      .status(200)
-      .json({ success: true, message: "Logged out successfully." });
+    return res.status(200).json({
+      success: true,
+      message: "Logged out successfully.",
+    });
   } catch (error) {
     next(error);
   }
@@ -135,7 +351,9 @@ exports.logoutEmployee = async (req, res, next) => {
 // GET /api/employees/me
 exports.getCurrentEmployee = async (req, res, next) => {
   try {
-    return res.status(200).json({ employee: cleanEmployee(req.user) });
+    return res.status(200).json({
+      employee: safeEmployee(req.user),
+    });
   } catch (error) {
     next(error);
   }
@@ -144,9 +362,99 @@ exports.getCurrentEmployee = async (req, res, next) => {
 // GET /api/employees
 exports.getEmployees = async (req, res, next) => {
   try {
-    const employees = await Employee.find().sort({ createdAt: 1 });
+    const employees = await Employee.find({
+      approvalStatus: { $nin: ["pending", "rejected"] },
+    }).sort({ createdAt: 1 });
 
-    return res.json({ employees: employees.map(cleanEmployee) });
+    return res.json({
+      employees: employees.map(safeEmployee),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// GET /api/employees/pending
+exports.getPendingEmployees = async (req, res, next) => {
+  try {
+    const employees = await Employee.find({
+      approvalStatus: "pending",
+    }).sort({ createdAt: 1 });
+
+    return res.json({
+      employees: employees.map(safeEmployee),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// PATCH /api/employees/:id/approve
+exports.approveEmployee = async (req, res, next) => {
+  try {
+    const employee = await Employee.findById(req.params.id);
+
+    if (!employee) {
+      return res.status(404).json({
+        message: "Employee not found.",
+      });
+    }
+
+    if (employee.approvalStatus !== "pending") {
+      return res.status(409).json({
+        message: "This registration is not waiting for approval.",
+      });
+    }
+
+    employee.approvalStatus = "approved";
+    await employee.save();
+
+    logger.info("Employee approved", {
+      type: "audit",
+      action: "employee_approve",
+      targetId: String(employee._id),
+      employeeId: employee.employeeId,
+      by: req.user?.employeeId,
+    });
+
+    return res.json({
+      message: `${employee.name} was approved.`,
+      employee: safeEmployee(employee),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// PATCH /api/employees/:id/reject
+exports.rejectEmployee = async (req, res, next) => {
+  try {
+    const employee = await Employee.findById(req.params.id);
+
+    if (!employee) {
+      return res.status(404).json({
+        message: "Employee not found.",
+      });
+    }
+
+    if (employee.approvalStatus !== "pending") {
+      return res.status(409).json({
+        message: "This registration is not waiting for approval.",
+      });
+    }
+
+    await employee.deleteOne();
+
+    logger.info("Employee registration rejected", {
+      type: "audit",
+      action: "employee_reject",
+      employeeId: employee.employeeId,
+      by: req.user?.employeeId,
+    });
+
+    return res.json({
+      message: `${employee.name}'s request was rejected.`,
+    });
   } catch (error) {
     next(error);
   }
@@ -158,16 +466,21 @@ exports.getEmployeeById = async (req, res, next) => {
     const employee = await Employee.findById(req.params.id);
 
     if (!employee) {
-      return res.status(404).json({ message: "Employee not found." });
+      return res.status(404).json({
+        message: "Employee not found.",
+      });
     }
 
-    return res.json({ employee: cleanEmployee(employee) });
+    return res.json({
+      employee: safeEmployee(employee),
+    });
   } catch (error) {
     next(error);
   }
 };
 
 // POST /api/employees
+// Manager creates an approved employee account
 exports.createEmployee = async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
@@ -176,19 +489,23 @@ exports.createEmployee = async (req, res, next) => {
     const password = String(req.body.password || "");
 
     if (!name || !employeeId || !role || !password) {
-      return res.status(400).json({ message: "Fill in all required fields." });
+      return res.status(400).json({
+        message: "Fill in all required fields.",
+      });
     }
 
-    if (password.length < 6) {
-      return res
-        .status(400)
-        .json({ message: "Password must contain at least 6 characters." });
+    const passwordError = validatePassword(password);
+
+    if (passwordError) {
+      return res.status(400).json({
+        message: passwordError,
+      });
     }
 
     if (await Employee.exists(byEmployeeId(employeeId))) {
-      return res
-        .status(409)
-        .json({ message: "This Employee ID already exists." });
+      return res.status(409).json({
+        message: "This Employee ID already exists.",
+      });
     }
 
     const employee = await Employee.create({
@@ -196,6 +513,7 @@ exports.createEmployee = async (req, res, next) => {
       employeeId,
       role,
       accountRole: "employee",
+      approvalStatus: "approved",
       skills: toSkills(req.body.skills),
       password: await bcrypt.hash(password, 10),
     });
@@ -209,13 +527,13 @@ exports.createEmployee = async (req, res, next) => {
 
     return res.status(201).json({
       message: "Employee created successfully.",
-      employee: cleanEmployee(employee),
+      employee: safeEmployee(employee),
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res
-        .status(409)
-        .json({ message: "This Employee ID already exists." });
+      return res.status(409).json({
+        message: "This Employee ID already exists.",
+      });
     }
 
     next(error);
@@ -228,7 +546,9 @@ exports.updateEmployee = async (req, res, next) => {
     const employee = await Employee.findById(req.params.id);
 
     if (!employee) {
-      return res.status(404).json({ message: "Employee not found." });
+      return res.status(404).json({
+        message: "Employee not found.",
+      });
     }
 
     const { name, employeeId, role, skills, password } = req.body;
@@ -237,7 +557,9 @@ exports.updateEmployee = async (req, res, next) => {
       const value = String(name).trim();
 
       if (!value) {
-        return res.status(400).json({ message: "Name cannot be empty." });
+        return res.status(400).json({
+          message: "Name cannot be empty.",
+        });
       }
 
       employee.name = value;
@@ -247,9 +569,9 @@ exports.updateEmployee = async (req, res, next) => {
       const value = String(employeeId).trim();
 
       if (!value) {
-        return res
-          .status(400)
-          .json({ message: "Employee ID cannot be empty." });
+        return res.status(400).json({
+          message: "Employee ID cannot be empty.",
+        });
       }
 
       const taken = await Employee.exists({
@@ -258,9 +580,9 @@ exports.updateEmployee = async (req, res, next) => {
       });
 
       if (taken) {
-        return res
-          .status(409)
-          .json({ message: "This Employee ID already exists." });
+        return res.status(409).json({
+          message: "This Employee ID already exists.",
+        });
       }
 
       employee.employeeId = value;
@@ -270,7 +592,9 @@ exports.updateEmployee = async (req, res, next) => {
       const value = String(role).trim();
 
       if (!value) {
-        return res.status(400).json({ message: "Role cannot be empty." });
+        return res.status(400).json({
+          message: "Role cannot be empty.",
+        });
       }
 
       employee.role = value;
@@ -284,14 +608,17 @@ exports.updateEmployee = async (req, res, next) => {
 
     if (password !== undefined) {
       const newPassword = String(password);
+      const passwordError = validatePassword(newPassword);
 
-      if (newPassword.length < 6) {
-        return res
-          .status(400)
-          .json({ message: "Password must contain at least 6 characters." });
+      if (passwordError) {
+        return res.status(400).json({
+          message: passwordError,
+        });
       }
 
       employee.password = await bcrypt.hash(newPassword, 10);
+      employee.failedLoginAttempts = 0;
+      employee.lockUntil = null;
       passwordChanged = true;
     }
 
@@ -308,29 +635,33 @@ exports.updateEmployee = async (req, res, next) => {
 
     return res.json({
       message: "Employee updated successfully.",
-      employee: cleanEmployee(employee),
+      employee: safeEmployee(employee),
     });
   } catch (error) {
     if (error.code === 11000) {
-      return res
-        .status(409)
-        .json({ message: "This Employee ID already exists." });
+      return res.status(409).json({
+        message: "This Employee ID already exists.",
+      });
     }
 
     next(error);
   }
 };
 
-// DELETE /api/employees/:id (also removes Cloudinary files)
+// DELETE /api/employees/:id
 exports.deleteEmployee = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
 
     if (!employee) {
-      return res.status(404).json({ message: "Employee not found." });
+      return res.status(404).json({
+        message: "Employee not found.",
+      });
     }
 
-    const files = await File.find({ employee: employee._id });
+    const files = await File.find({
+      employee: employee._id,
+    });
 
     const jobs = files.map((file) =>
       cloudinary.uploader.destroy(file.publicId, {
@@ -348,7 +679,9 @@ exports.deleteEmployee = async (req, res, next) => {
 
     await Promise.allSettled(jobs);
 
-    await File.deleteMany({ employee: employee._id });
+    await File.deleteMany({
+      employee: employee._id,
+    });
 
     await employee.deleteOne();
 
@@ -359,7 +692,9 @@ exports.deleteEmployee = async (req, res, next) => {
       by: req.user?.employeeId,
     });
 
-    return res.json({ message: "Employee deleted successfully." });
+    return res.json({
+      message: "Employee deleted successfully.",
+    });
   } catch (error) {
     next(error);
   }
