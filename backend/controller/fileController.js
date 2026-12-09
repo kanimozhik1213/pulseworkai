@@ -1,5 +1,5 @@
 const Employee = require("../models/Employee");
-const File = require("../models/File");
+const File = require("../models/file");
 const cloudinary = require("../config/cloudinaryConfig");
 const logger = require("../config/logger");
 const { byEmployeeId, cleanEmployee } = require("../utils/employeeHelpers");
