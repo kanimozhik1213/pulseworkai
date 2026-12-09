@@ -1,6 +1,7 @@
 
 require("dotenv").config({
   path: require("path").join(__dirname, "upload", ".env"),
+  override: false,
 });
 
 const http = require("http");
@@ -26,6 +27,7 @@ const allowedOrigins = [
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
+// CORS configuration
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -36,16 +38,20 @@ app.use(
       return callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
 
-app.use(express.json());
+app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(requestLogger);
 
+// Create HTTP server
 const server = http.createServer(app);
 
+// Initialize Socket.IO
 const io = createSocketServer(server);
 app.set("io", io);
 
@@ -56,6 +62,14 @@ app.use("/api/tasks", taskRoutes);
 app.use("/api/files", fileRoutes);
 app.use("/api/notifications", notificationRoutes);
 
+// Health check
+app.get("/", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "PulseWorks API is running",
+  });
+});
+
 // 404 for unknown API routes
 app.use("/api", (req, res) => {
   logger.warn("Route not found", {
@@ -63,7 +77,9 @@ app.use("/api", (req, res) => {
     url: req.originalUrl,
   });
 
-  res.status(404).json({ message: "Route not found." });
+  res.status(404).json({
+    message: "Route not found.",
+  });
 });
 
 // Error handler
@@ -90,7 +106,9 @@ app.use((err, req, res, next) => {
   }
 
   if (err.message === "This file type is not allowed.") {
-    return res.status(400).json({ message: err.message });
+    return res.status(400).json({
+      message: err.message,
+    });
   }
 
   if (err.name === "CastError") {
@@ -107,8 +125,10 @@ app.use((err, req, res, next) => {
   });
 });
 
+// Render provides PORT automatically
 const PORT = process.env.PORT || 5000;
 
+// Connect MongoDB and start server
 connectDB()
   .then(() => {
     logger.info("MongoDB connected");
@@ -119,6 +139,7 @@ connectDB()
   })
   .catch((error) => {
     logger.error("Database connection failed", {
+      message: error.message,
       stack: error.stack,
     });
 
