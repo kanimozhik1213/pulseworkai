@@ -33,8 +33,10 @@ const createSocketServer = require("./socket/socket");
 
 const app = express();
 
+// Allowed frontend origins
 const allowedOrigins = [
-  "https://pulseworkai-final.onrender.com",
+  "http://localhost:5173",
+  "https://pulseworkai-2mk7.vercel.app",
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
@@ -46,16 +48,32 @@ app.use(
         return callback(null, true);
       }
 
+      console.error("Blocked CORS origin:", origin);
+
       return callback(
-        new Error(`Not allowed by CORS: ${origin}`)
+        new Error("Not allowed by CORS: " + origin)
       );
     },
+
     credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+
+    methods: [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "OPTIONS",
+    ],
+
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+    ],
   })
 );
 
+// Middleware
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -153,7 +171,9 @@ const startServer = async () => {
     console.log("MongoDB connected successfully!");
 
     server.listen(PORT, "0.0.0.0", () => {
-      console.log(`PulseWorks AI backend running on port ${PORT}`);
+      console.log(
+        "PulseWorks AI backend running on port " + PORT
+      );
     });
   } catch (error) {
     console.error("BACKEND STARTUP FAILED:");
