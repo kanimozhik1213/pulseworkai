@@ -4,6 +4,17 @@ require("dotenv").config({
   override: false,
 });
 
+// Display unexpected startup errors in Render logs
+process.on("uncaughtException", (error) => {
+  console.error("UNCAUGHT EXCEPTION:");
+  console.error(error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("UNHANDLED PROMISE REJECTION:");
+  console.error(reason);
+});
+
 const http = require("http");
 const express = require("express");
 const cors = require("cors");
@@ -35,7 +46,9 @@ app.use(
         return callback(null, true);
       }
 
-      return callback(new Error("Not allowed by CORS"));
+      return callback(
+        new Error(`Not allowed by CORS: ${origin}`)
+      );
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -48,10 +61,17 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(requestLogger);
 
-// Create HTTP server
+// Health check
+app.get("/", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "PulseWorks AI Backend is running!",
+  });
+});
+
+// HTTP server and Socket.IO
 const server = http.createServer(app);
 
-// Initialize Socket.IO
 const io = createSocketServer(server);
 app.set("io", io);
 
@@ -62,15 +82,7 @@ app.use("/api/tasks", taskRoutes);
 app.use("/api/files", fileRoutes);
 app.use("/api/notifications", notificationRoutes);
 
-// Health check
-app.get("/", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "PulseWorks API is running",
-  });
-});
-
-// 404 for unknown API routes
+// API not found
 app.use("/api", (req, res) => {
   logger.warn("Route not found", {
     method: req.method,
@@ -82,8 +94,10 @@ app.use("/api", (req, res) => {
   });
 });
 
-// Error handler
+// Global error handler
 app.use((err, req, res, next) => {
+  console.error("REQUEST ERROR:", err);
+
   logger.error(err.message, {
     stack: err.stack,
     method: req.method,
@@ -128,20 +142,24 @@ app.use((err, req, res, next) => {
 // Render provides PORT automatically
 const PORT = process.env.PORT || 5000;
 
-// Connect MongoDB and start server
-connectDB()
-  .then(() => {
-    logger.info("MongoDB connected");
+// Connect database and start server
+const startServer = async () => {
+  try {
+    console.log("Starting PulseWorks AI backend...");
+    console.log("Checking MongoDB connection...");
+
+    await connectDB();
+
+    console.log("MongoDB connected successfully!");
 
     server.listen(PORT, "0.0.0.0", () => {
-      logger.info(`Server running on port ${PORT}`);
+      console.log(`PulseWorks AI backend running on port ${PORT}`);
     });
-  })
-  .catch((error) => {
-    logger.error("Database connection failed", {
-      message: error.message,
-      stack: error.stack,
-    });
-
+  } catch (error) {
+    console.error("BACKEND STARTUP FAILED:");
+    console.error(error);
     process.exit(1);
-  });
+  }
+};
+
+startServer();
