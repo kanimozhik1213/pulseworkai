@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import "./AIChatbot.css";
 
-const API_URL = "http://localhost:3000/api/ai/chat";
+const API_URL = "https://pulseworkai-final.onrender.com/api";
 const TOKEN_KEY = "pulseworks_token_v6";
 
 export default function AIChatbot() {

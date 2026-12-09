@@ -8,7 +8,7 @@ const logger = require("../config/logger");
 
 const createSocketServer = (httpServer) => {
   const allowedOrigins = [
-    "http://localhost:5173",
+    "https://pulseworkai-final.onrender.com",
     process.env.FRONTEND_URL,
   ].filter(Boolean);
 

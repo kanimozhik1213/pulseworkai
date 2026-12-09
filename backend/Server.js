@@ -34,7 +34,7 @@ const createSocketServer = require("./socket/socket");
 const app = express();
 
 const allowedOrigins = [
-  "http://localhost:5173",
+  "https://pulseworkai-final.onrender.com",
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 

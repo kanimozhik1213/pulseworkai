@@ -1,7 +1,7 @@
 const cors = require("cors");
 
 const corsconfig = cors({
-    origin: "http://localhost:5173",
+    origin: "https://pulseworkai-final.onrender.com",
     methods: ["GET", "POST", "PUT", "DELETE"],
     allowedHeaders: ["Content-Type", "Authorization"]
 });
