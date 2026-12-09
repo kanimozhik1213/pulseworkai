@@ -6,7 +6,7 @@ const http = require("http");
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
-
+const projectRoutes = require("./routes/projectRoutes");
 const logger = require("./config/logger");
 const requestLogger = require("./middleware/requestLogger");
 const connectDB = require("./config/dbConfig");
@@ -30,7 +30,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(requestLogger);
-
+app.use("/api/projects", projectRoutes);
 const server = http.createServer(app);
 const io = createSocketServer(server);
 app.set("io", io);

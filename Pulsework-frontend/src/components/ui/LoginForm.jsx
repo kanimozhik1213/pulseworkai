@@ -1,17 +1,19 @@
-
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useApp } from "../dashboard/AppContext";
 
+const MANAGER_ALIAS = "manager";
+const MANAGER_EMPLOYEE_ID = "manager001";
+
 const loginSchema = z.object({
-  employeeId: z.string().min(1, "Enter your Employee ID"),
+  employeeId: z.string().trim().min(1, "Enter your Employee ID"),
   password: z.string().min(1, "Enter your password"),
 });
 
 function LoginForm({ onRegister }) {
-  const { loginEmployee, loginManager } = useApp();
+  const { login } = useApp();
 
   const [loginError, setLoginError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -29,18 +31,16 @@ function LoginForm({ onRegister }) {
     setLoading(true);
 
     try {
-      let result;
+      const typedId = data.employeeId.trim();
 
-      // Manager login
-      if (data.employeeId.trim().toLowerCase() === "manager") {
-        result = loginManager(data.password);
-      } else {
-        // Employee login
-        result = await loginEmployee(
-          data.employeeId.trim(),
-          data.password
-        );
-      }
+      // "manager" is a shortcut for the manager account
+      const employeeId =
+        typedId.toLowerCase() === MANAGER_ALIAS
+          ? MANAGER_EMPLOYEE_ID
+          : typedId;
+
+      // one login for everyone: the account role decides the dashboard
+      const result = await login(employeeId, data.password);
 
       if (!result.success) {
         setLoginError(result.message || "Invalid login details.");

@@ -520,7 +520,55 @@ export function AppProvider({ children }) {
       };
     }
   };
+  /* =====================================================
+     UNIFIED LOGIN (manager or employee, decided by account)
+  ===================================================== */
 
+  const login = async (employeeId, password) => {
+    const id = String(employeeId || "").trim();
+    const pw = String(password || "");
+
+    if (!id || !pw) {
+      return {
+        success: false,
+        message: "Enter your Employee ID and password.",
+      };
+    }
+
+    try {
+      const response = await api.post("/employees/login", {
+        employeeId: id,
+        password: pw,
+      });
+
+      const employeeData = response.data.employee;
+
+      if (!employeeData) {
+        return {
+          success: false,
+          message: "Backend did not return employee details.",
+        };
+      }
+
+      const user = formatEmployee(employeeData);
+      const userRole = user.accountRole === "manager" ? "manager" : "employee";
+
+      setAllEmployees((previous) =>
+        previous.some((item) => item.id === user.id)
+          ? previous.map((item) => (item.id === user.id ? user : item))
+          : [...previous, user]
+      );
+
+      setSession({ role: userRole, meId: user.id });
+
+      return { success: true, role: userRole };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(error, "Invalid Employee ID or password."),
+      };
+    }
+  };
   /* =====================================================
      LOGOUT
   ===================================================== */
@@ -1330,6 +1378,7 @@ export function AppProvider({ children }) {
 
         loginManager,
         loginEmployee,
+        login,
         logout,
 
         addEmployee,
