@@ -13,13 +13,18 @@ const cleanEmployee = (employee) => {
     ? employee.toObject()
     : { ...employee };
 
-  // Never send the employee password to the frontend
+  // Never expose the password or internal MongoDB version.
   delete data.password;
   delete data.__v;
 
   return {
     ...data,
+
+    // Preserve accountRole for frontend RBAC.
+    accountRole: data.accountRole || "employee",
+
     skills: Array.isArray(data.skills) ? data.skills : [],
+
     profileImage: data.profileImage || {
       url: "",
       publicId: "",

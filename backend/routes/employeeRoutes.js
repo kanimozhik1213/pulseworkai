@@ -11,12 +11,28 @@ const {
 } = require("../middleware/authMiddleware");
 
 // ======================================
-// PUBLIC ROUTE - EMPLOYEE / MANAGER LOGIN
+// PUBLIC AUTHENTICATION ROUTES
 // ======================================
+
+// Manager and Employee login
 router.post("/login", employeeController.loginEmployee);
 
+// Logout
+router.post("/logout", employeeController.logoutEmployee);
+
 // ======================================
-// MANAGER-ONLY ROUTES
+// PROTECTED AUTHENTICATION ROUTES
+// ======================================
+
+// Restore session using HttpOnly cookie
+router.get(
+  "/me",
+  protect,
+  employeeController.getCurrentEmployee
+);
+
+// ======================================
+// MANAGER ONLY ROUTES
 // ======================================
 
 // Get all employees
@@ -34,9 +50,7 @@ router.post(
   managerOnly,
   employeeController.createEmployee
 );
-router.post("/login", employeeController.loginEmployee);
-router.post("/logout", employeeController.logoutEmployee);
-router.get("/me", protect, employeeController.getCurrentEmployee);
+
 // Update employee
 router.put(
   "/:id",
@@ -54,10 +68,9 @@ router.delete(
 );
 
 // ======================================
-// PROTECTED PROFILE ROUTE
-// Manager can view anyone.
-// Employee can view only their own profile.
+// EMPLOYEE / MANAGER PROFILE ACCESS
 // ======================================
+
 router.get(
   "/:id",
   protect,

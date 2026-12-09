@@ -1,0 +1,31 @@
+const mongoose = require("mongoose");
+
+const taskGroupSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 60,
+    },
+
+    members: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Employee",
+        required: true,
+      },
+    ],
+
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      required: true,
+    },
+  },
+  { timestamps: true }
+);
+
+taskGroupSchema.index({ members: 1 });
+
+module.exports = mongoose.model("TaskGroup", taskGroupSchema);

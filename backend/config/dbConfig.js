@@ -6,7 +6,9 @@ const connectDB = async () => {
     const mongoURI = process.env.MONGO_URI;
 
     if (!mongoURI) {
-      throw new Error("MONGO_URI is missing from environment variables.");
+      throw new Error(
+        "MONGO_URI is missing from environment variables."
+      );
     }
 
     const conn = await mongoose.connect(mongoURI, {
@@ -16,9 +18,15 @@ const connectDB = async () => {
     console.log(
       `MongoDB connected: ${conn.connection.db.databaseName}`
     );
+
+    return conn;
   } catch (error) {
-    console.error("Error connecting to MongoDB:", error.message);
-    process.exit(1);
+    console.error(
+      "Error connecting to MongoDB:",
+      error.message
+    );
+
+    throw error;
   }
 };
 

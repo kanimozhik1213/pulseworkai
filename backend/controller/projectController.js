@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 const Project = require("../models/Project");
 const Employee = require("../models/Employee");
@@ -6,6 +7,7 @@ const { notifyAllEmployees } = require("../utils/sendNotification");
 
 const STATUSES = ["planning", "inprogress", "review", "completed"];
 const MEMBER_MOVABLE = ["inprogress", "review"];
+
 const STATUS_LABEL = {
   planning: "Planning",
   inprogress: "In Progress",
@@ -19,9 +21,8 @@ const isManager = (user) => user?.accountRole === "manager";
 const sameId = (a, b) => String(a || "") === String(b || "");
 const getIo = (req) => req.app.get("io");
 
-/* ---------------- helpers ---------------- */
+/* ---------------- HELPERS ---------------- */
 
-// background work: the response never waits for notifications
 const safely = (job) => {
   Promise.resolve()
     .then(job)
@@ -77,7 +78,11 @@ const serializeProject = (project) => {
       .slice()
       .reverse()
       .slice(0, 50)
-      .map((a) => ({ text: a.text, by: a.by, at: a.at })),
+      .map((a) => ({
+        text: a.text,
+        by: a.by,
+        at: a.at,
+      })),
     createdBy: p.createdBy ? String(p.createdBy) : null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
@@ -86,7 +91,9 @@ const serializeProject = (project) => {
 
 const uniqueIds = (list) => [
   ...new Set(
-    (Array.isArray(list) ? list : []).map((id) => String(id)).filter(Boolean)
+    (Array.isArray(list) ? list : [])
+      .map((id) => String(id))
+      .filter(Boolean)
   ),
 ];
 
@@ -106,7 +113,7 @@ const validateMemberRules = (type, ids) => {
   }
 
   if (type === "group" && ids.length < 2) {
-    return "Select at least 2 employees for a group project.";
+    return "Select at least 2 members for a group project.";
   }
 
   return null;
@@ -127,12 +134,18 @@ const loadProject = (id) =>
   Project.findById(id).populate("members", PERSON_FIELDS);
 
 const loadManagers = () =>
-  Employee.find({ accountRole: "manager" }).select(PERSON_FIELDS).lean();
+  Employee.find({ accountRole: "manager" })
+    .select(PERSON_FIELDS)
+    .lean();
 
 const isMember = (project, user) =>
   project.members.some((m) => sameId(m._id || m, user._id));
 
-const canAccess = (project, user) => isManager(user) || isMember(project, user);
+const canAccess = (project, user) =>
+  isManager(user) || isMember(project, user);
+
+const canManageProject = (project, user) =>
+  isManager(user) || sameId(project.createdBy, user._id);
 
 const addActivity = (project, text, by) => {
   project.activity.push({ text, by });
@@ -145,7 +158,6 @@ const addActivity = (project, text, by) => {
 const memberRooms = (members) =>
   members.map((m) => `employee:${m.employeeId}`);
 
-// managers + every member of the project get the live update
 const emitProject = (io, event, project) => {
   if (!io) return;
 
@@ -155,13 +167,14 @@ const emitProject = (io, event, project) => {
   );
 };
 
-// everyone connected to the project except the person who did the action
 const recipientsFor = async (project, actor) => {
   const managers = await loadManagers();
   const map = new Map();
 
   [...project.members, ...managers].forEach((person) => {
-    if (!sameId(person._id, actor._id)) map.set(String(person._id), person);
+    if (!sameId(person._id, actor._id)) {
+      map.set(String(person._id), person);
+    }
   });
 
   return [...map.values()];
@@ -175,17 +188,38 @@ const notifyProject = (io, project, actor, data) =>
 
 /* ---------------- READ ---------------- */
 
+// GET /api/projects/employees
+// Returns employees for the project member selection dropdown.
+exports.getProjectEmployees = async (req, res, next) => {
+  try {
+    const employees = await Employee.find({
+      accountRole: "employee",
+    })
+      .select(PERSON_FIELDS)
+      .sort({ name: 1 })
+      .lean();
+
+    res.json({ employees });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // GET /api/projects
 exports.getProjects = async (req, res, next) => {
   try {
-    const filter = isManager(req.user) ? {} : { members: req.user._id };
+    const filter = isManager(req.user)
+      ? {}
+      : { members: req.user._id };
 
     const projects = await Project.find(filter)
       .sort({ updatedAt: -1 })
       .populate("members", PERSON_FIELDS)
       .lean();
 
-    res.json({ projects: projects.map(serializeProject) });
+    res.json({
+      projects: projects.map(serializeProject),
+    });
   } catch (error) {
     next(error);
   }
@@ -197,20 +231,26 @@ exports.getProjectById = async (req, res, next) => {
     const project = await loadProject(req.params.id);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found.",
+      });
     }
 
     if (!canAccess(project, req.user)) {
-      return res.status(403).json({ message: "Access denied." });
+      return res.status(403).json({
+        message: "Access denied.",
+      });
     }
 
-    res.json({ project: serializeProject(project) });
+    res.json({
+      project: serializeProject(project),
+    });
   } catch (error) {
     next(error);
   }
 };
 
-/* ---------------- MANAGER ---------------- */
+/* ---------------- CREATE PROJECT ---------------- */
 
 // POST /api/projects
 exports.createProject = async (req, res, next) => {
@@ -218,23 +258,36 @@ exports.createProject = async (req, res, next) => {
     const name = String(req.body.name || "").trim();
 
     if (name.length < 3) {
-      return res
-        .status(400)
-        .json({ message: "Project name must contain at least 3 characters." });
+      return res.status(400).json({
+        message: "Project name must contain at least 3 characters.",
+      });
     }
 
-    const type = req.body.type === "group" ? "group" : "individual";
-    const ids = uniqueIds(req.body.memberIds);
+    const type = req.body.type === "group"
+      ? "group"
+      : "individual";
+
+    let ids = uniqueIds(req.body.memberIds);
+
+    // An employee who creates a project is automatically a member.
+    if (!isManager(req.user)) {
+      ids = uniqueIds([...ids, String(req.user._id)]);
+    }
 
     const rule = validateMemberRules(type, ids);
-    if (rule) return res.status(400).json({ message: rule });
+
+    if (rule) {
+      return res.status(400).json({
+        message: rule,
+      });
+    }
 
     const employees = await fetchEmployees(ids);
 
     if (!employees) {
-      return res
-        .status(400)
-        .json({ message: "One or more selected employees were not found." });
+      return res.status(400).json({
+        message: "One or more selected employees were not found.",
+      });
     }
 
     const project = await Project.create({
@@ -242,10 +295,13 @@ exports.createProject = async (req, res, next) => {
       description: String(req.body.description || "").trim(),
       type,
       dueDate: String(req.body.dueDate || ""),
-      members: employees.map((e) => e._id),
+      members: employees.map((employee) => employee._id),
       milestones: cleanMilestones(req.body.milestones),
       activity: [
-        { text: `Project created by ${req.user.name}`, by: req.user.name },
+        {
+          text: `Project created by ${req.user.name}`,
+          by: req.user.name,
+        },
       ],
       createdBy: req.user._id,
     });
@@ -266,19 +322,20 @@ exports.createProject = async (req, res, next) => {
       by: req.user.employeeId,
     });
 
-    res
-      .status(201)
-      .json({ message: "Project created.", project: serializeProject(project) });
+    res.status(201).json({
+      message: "Project created.",
+      project: serializeProject(project),
+    });
 
     safely(() =>
       notifyAllEmployees(io, employees, {
         title:
-          type === "group" ? "Added to a group project" : "New project assigned",
+          type === "group"
+            ? "Added to a group project"
+            : "New project assigned",
         message:
           type === "group"
-            ? `${req.user.name} added you to "${project.name}" with ${
-                employees.length - 1
-              } teammate(s)`
+            ? `${req.user.name} added you to "${project.name}"`
             : `${req.user.name} assigned you the project "${project.name}"`,
         type: "project_assigned",
       })
@@ -288,16 +345,32 @@ exports.createProject = async (req, res, next) => {
   }
 };
 
+/* ---------------- UPDATE PROJECT ---------------- */
+
 // PUT /api/projects/:id
 exports.updateProject = async (req, res, next) => {
   try {
     const project = await loadProject(req.params.id);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found.",
+      });
     }
 
-    const { name, description, dueDate, memberIds } = req.body;
+    // Only manager or creator can edit the project.
+    if (!canManageProject(project, req.user)) {
+      return res.status(403).json({
+        message: "You cannot edit this project.",
+      });
+    }
+
+    const {
+      name,
+      description,
+      dueDate,
+      memberIds,
+    } = req.body;
 
     if (name !== undefined) {
       const value = String(name).trim();
@@ -315,44 +388,69 @@ exports.updateProject = async (req, res, next) => {
       project.description = String(description).trim();
     }
 
-    if (dueDate !== undefined) project.dueDate = String(dueDate);
+    if (dueDate !== undefined) {
+      project.dueDate = String(dueDate);
+    }
 
     const previousMembers = project.members.map((m) => ({
       _id: m._id,
       employeeId: m.employeeId,
       name: m.name,
-      accountRole: m.accountRole,
     }));
 
     let added = [];
     let removed = [];
 
     if (memberIds !== undefined) {
-      const ids = uniqueIds(memberIds);
+      let ids = uniqueIds(memberIds);
+
+      // Keep an employee creator in their own project.
+      if (!isManager(req.user)) {
+        ids = uniqueIds([...ids, String(project.createdBy)]);
+      }
 
       const rule = validateMemberRules(project.type, ids);
-      if (rule) return res.status(400).json({ message: rule });
+
+      if (rule) {
+        return res.status(400).json({
+          message: rule,
+        });
+      }
 
       const employees = await fetchEmployees(ids);
 
       if (!employees) {
-        return res
-          .status(400)
-          .json({ message: "One or more selected employees were not found." });
+        return res.status(400).json({
+          message: "One or more selected employees were not found.",
+        });
       }
 
       const oldIds = previousMembers.map((m) => String(m._id));
 
-      added = employees.filter((e) => !oldIds.includes(String(e._id)));
-      removed = previousMembers.filter((m) => !ids.includes(String(m._id)));
+      added = employees.filter(
+        (e) => !oldIds.includes(String(e._id))
+      );
+
+      removed = previousMembers.filter(
+        (m) => !ids.includes(String(m._id))
+      );
 
       project.members = employees.map((e) => e._id);
 
       added.forEach((e) =>
-        addActivity(project, `${e.name} joined the project`, req.user.name)
+        addActivity(
+          project,
+          `${e.name} joined the project`,
+          req.user.name
+        )
       );
+
       removed.forEach((m) =>
-        addActivity(project, `${m.name} left the project`, req.user.name)
+        addActivity(
+          project,
+          `${m.name} left the project`,
+          req.user.name
+        )
       );
     }
 
@@ -361,12 +459,14 @@ exports.updateProject = async (req, res, next) => {
 
     const io = getIo(req);
 
-    // people who were removed lose the project from their screen
-    removed.forEach((m) =>
-      io?.to(`employee:${m.employeeId}`).emit("project:deleted", {
-        id: String(project._id),
-      })
-    );
+    removed.forEach((m) => {
+      io?.to(`employee:${m.employeeId}`).emit(
+        "project:deleted",
+        {
+          id: String(project._id),
+        }
+      );
+    });
 
     emitProject(io, "project:updated", project);
 
@@ -406,30 +506,41 @@ exports.updateProject = async (req, res, next) => {
   }
 };
 
+/* ---------------- DELETE PROJECT ---------------- */
+
 // DELETE /api/projects/:id
 exports.deleteProject = async (req, res, next) => {
   try {
     const project = await loadProject(req.params.id);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found.",
+      });
+    }
+
+    if (!canManageProject(project, req.user)) {
+      return res.status(403).json({
+        message: "You cannot delete this project.",
+      });
     }
 
     const id = String(project._id);
     const name = project.name;
+
     const members = project.members.map((m) => ({
       _id: m._id,
       employeeId: m.employeeId,
-      accountRole: m.accountRole,
     }));
 
     await project.deleteOne();
 
     const io = getIo(req);
 
-    io?.to(["managers", ...memberRooms(members)]).emit("project:deleted", {
-      id,
-    });
+    io?.to(["managers", ...memberRooms(members)]).emit(
+      "project:deleted",
+      { id }
+    );
 
     logger.info("Project deleted", {
       type: "audit",
@@ -439,7 +550,9 @@ exports.deleteProject = async (req, res, next) => {
       by: req.user.employeeId,
     });
 
-    res.json({ message: "Project deleted." });
+    res.json({
+      message: "Project deleted.",
+    });
 
     safely(() =>
       notifyAllEmployees(io, members, {
@@ -453,23 +566,35 @@ exports.deleteProject = async (req, res, next) => {
   }
 };
 
-// POST /api/projects/:id/milestones  body: { text }
+/* ---------------- MILESTONES ---------------- */
+
+// POST /api/projects/:id/milestones
 exports.addMilestone = async (req, res, next) => {
   try {
     const text = String(req.body.text || "").trim();
 
     if (!text) {
-      return res.status(400).json({ message: "Enter the milestone text." });
+      return res.status(400).json({
+        message: "Enter the milestone text.",
+      });
     }
 
     const project = await loadProject(req.params.id);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found.",
+      });
     }
 
     project.milestones.push({ text });
-    addActivity(project, `Milestone added: "${text}"`, req.user.name);
+
+    addActivity(
+      project,
+      `Milestone added: "${text}"`,
+      req.user.name
+    );
+
     await project.save();
 
     const io = getIo(req);
@@ -483,7 +608,9 @@ exports.addMilestone = async (req, res, next) => {
       by: req.user.employeeId,
     });
 
-    res.status(201).json({ project: serializeProject(project) });
+    res.status(201).json({
+      project: serializeProject(project),
+    });
 
     notifyProject(io, project, req.user, {
       title: "New milestone",
@@ -501,19 +628,31 @@ exports.removeMilestone = async (req, res, next) => {
     const project = await loadProject(req.params.id);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found.",
+      });
     }
 
-    const milestone = project.milestones.id(req.params.milestoneId);
+    const milestone = project.milestones.id(
+      req.params.milestoneId
+    );
 
     if (!milestone) {
-      return res.status(404).json({ message: "Milestone not found." });
+      return res.status(404).json({
+        message: "Milestone not found.",
+      });
     }
 
     const text = milestone.text;
 
     project.milestones.pull(req.params.milestoneId);
-    addActivity(project, `Milestone removed: "${text}"`, req.user.name);
+
+    addActivity(
+      project,
+      `Milestone removed: "${text}"`,
+      req.user.name
+    );
+
     await project.save();
 
     emitProject(getIo(req), "project:updated", project);
@@ -525,46 +664,53 @@ exports.removeMilestone = async (req, res, next) => {
       by: req.user.employeeId,
     });
 
-    res.json({ project: serializeProject(project) });
+    res.json({
+      project: serializeProject(project),
+    });
   } catch (error) {
     next(error);
   }
 };
 
-/* ---------------- MANAGER + PROJECT MEMBERS ---------------- */
+/* ---------------- MILESTONE TOGGLE ---------------- */
 
-// PATCH /api/projects/:id/milestones/:milestoneId  (tick / untick)
+// PATCH /api/projects/:id/milestones/:milestoneId
 exports.toggleMilestone = async (req, res, next) => {
   try {
     const project = await loadProject(req.params.id);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found.",
+      });
     }
 
     if (!canAccess(project, req.user)) {
-      return res
-        .status(403)
-        .json({ message: "You are not a member of this project." });
+      return res.status(403).json({
+        message: "You are not a member of this project.",
+      });
     }
 
     if (project.status === "completed") {
-      return res
-        .status(409)
-        .json({ message: "This project is already completed." });
+      return res.status(409).json({
+        message: "This project is already completed.",
+      });
     }
 
-    const milestone = project.milestones.id(req.params.milestoneId);
+    const milestone = project.milestones.id(
+      req.params.milestoneId
+    );
 
     if (!milestone) {
-      return res.status(404).json({ message: "Milestone not found." });
+      return res.status(404).json({
+        message: "Milestone not found.",
+      });
     }
 
     milestone.done = !milestone.done;
     milestone.doneBy = milestone.done ? req.user._id : null;
     milestone.doneAt = milestone.done ? new Date() : null;
 
-    // first progress moves a planning project to In Progress
     if (milestone.done && project.status === "planning") {
       project.status = "inprogress";
     }
@@ -591,10 +737,14 @@ exports.toggleMilestone = async (req, res, next) => {
       by: req.user.employeeId,
     });
 
-    res.json({ project: serializeProject(project) });
+    res.json({
+      project: serializeProject(project),
+    });
 
     notifyProject(io, project, req.user, {
-      title: milestone.done ? "Milestone completed" : "Milestone reopened",
+      title: milestone.done
+        ? "Milestone completed"
+        : "Milestone reopened",
       message: `${req.user.name} ${
         milestone.done ? "completed" : "reopened"
       } "${milestone.text}" in "${project.name}"`,
@@ -605,32 +755,38 @@ exports.toggleMilestone = async (req, res, next) => {
   }
 };
 
-// PATCH /api/projects/:id/status  body: { status }
+/* ---------------- PROJECT STATUS ---------------- */
+
+// PATCH /api/projects/:id/status
 exports.updateStatus = async (req, res, next) => {
   try {
     const status = req.body.status;
 
     if (!STATUSES.includes(status)) {
-      return res.status(400).json({ message: "Invalid project status." });
+      return res.status(400).json({
+        message: "Invalid project status.",
+      });
     }
 
     const project = await loadProject(req.params.id);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found.",
+      });
     }
 
     if (!canAccess(project, req.user)) {
-      return res
-        .status(403)
-        .json({ message: "You are not a member of this project." });
+      return res.status(403).json({
+        message: "You are not a member of this project.",
+      });
     }
 
     if (!isManager(req.user)) {
       if (project.status === "completed") {
-        return res
-          .status(409)
-          .json({ message: "Only the manager can reopen a completed project." });
+        return res.status(409).json({
+          message: "Only the manager can reopen a completed project.",
+        });
       }
 
       if (!MEMBER_MOVABLE.includes(status)) {
@@ -641,11 +797,14 @@ exports.updateStatus = async (req, res, next) => {
     }
 
     if (project.status === status) {
-      return res.json({ project: serializeProject(project) });
+      return res.json({
+        project: serializeProject(project),
+      });
     }
 
     project.status = status;
-    project.completedAt = status === "completed" ? new Date() : null;
+    project.completedAt =
+      status === "completed" ? new Date() : null;
 
     addActivity(
       project,
@@ -667,7 +826,9 @@ exports.updateStatus = async (req, res, next) => {
       by: req.user.employeeId,
     });
 
-    res.json({ project: serializeProject(project) });
+    res.json({
+      project: serializeProject(project),
+    });
 
     notifyProject(io, project, req.user, {
       title:
