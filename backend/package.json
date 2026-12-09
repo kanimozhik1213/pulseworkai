@@ -1,9 +1,12 @@
+
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "",
+  "description": "PulseWorks AI Backend",
   "main": "Server.js",
   "scripts": {
+    "start": "node Server.js",
+    "dev": "nodemon Server.js",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage"

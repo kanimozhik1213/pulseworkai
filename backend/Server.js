@@ -1,3 +1,4 @@
+
 require("dotenv").config({
   path: require("path").join(__dirname, "upload", ".env"),
 });
@@ -6,22 +7,34 @@ const http = require("http");
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
-const projectRoutes = require("./routes/projectRoutes");
-const logger = require("./config/logger");
-const requestLogger = require("./middleware/requestLogger");
-const connectDB = require("./config/dbConfig");
-const createSocketServer = require("./socket/socket");
 
+const projectRoutes = require("./routes/projectRoutes");
 const employeeRoutes = require("./routes/employeeRoutes");
 const taskRoutes = require("./routes/taskRoutes");
 const fileRoutes = require("./routes/fileRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 
+const logger = require("./config/logger");
+const requestLogger = require("./middleware/requestLogger");
+const connectDB = require("./config/dbConfig");
+const createSocketServer = require("./socket/socket");
+
 const app = express();
+
+const allowedOrigins = [
+  "http://localhost:5173",
+  process.env.FRONTEND_URL,
+].filter(Boolean);
 
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Not allowed by CORS"));
+    },
     credentials: true,
   })
 );
@@ -30,11 +43,14 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(requestLogger);
-app.use("/api/projects", projectRoutes);
+
 const server = http.createServer(app);
+
 const io = createSocketServer(server);
 app.set("io", io);
 
+// API routes
+app.use("/api/projects", projectRoutes);
 app.use("/api/employees", employeeRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/files", fileRoutes);
@@ -42,18 +58,25 @@ app.use("/api/notifications", notificationRoutes);
 
 // 404 for unknown API routes
 app.use("/api", (req, res) => {
-  logger.warn("Route not found", { method: req.method, url: req.originalUrl });
+  logger.warn("Route not found", {
+    method: req.method,
+    url: req.originalUrl,
+  });
+
   res.status(404).json({ message: "Route not found." });
 });
 
-// Error handler (must be after the routes)
+// Error handler
 app.use((err, req, res, next) => {
   logger.error(err.message, {
     stack: err.stack,
     method: req.method,
     url: req.originalUrl,
     user: req.user
-      ? { id: String(req.user._id), role: req.user.accountRole }
+      ? {
+          id: String(req.user._id),
+          role: req.user.accountRole,
+        }
       : undefined,
   });
 
@@ -71,7 +94,9 @@ app.use((err, req, res, next) => {
   }
 
   if (err.name === "CastError") {
-    return res.status(404).json({ message: "Record not found." });
+    return res.status(404).json({
+      message: "Record not found.",
+    });
   }
 
   res.status(err.status || 500).json({
@@ -87,11 +112,15 @@ const PORT = process.env.PORT || 5000;
 connectDB()
   .then(() => {
     logger.info("MongoDB connected");
-    server.listen(PORT, () => {
+
+    server.listen(PORT, "0.0.0.0", () => {
       logger.info(`Server running on port ${PORT}`);
     });
   })
   .catch((error) => {
-    logger.error("Database connection failed", { stack: error.stack });
+    logger.error("Database connection failed", {
+      stack: error.stack,
+    });
+
     process.exit(1);
   });

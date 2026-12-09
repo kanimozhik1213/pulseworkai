@@ -1,3 +1,4 @@
+
 const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const cookie = require("cookie");
@@ -6,15 +7,20 @@ const Employee = require("../models/Employee");
 const logger = require("../config/logger");
 
 const createSocketServer = (httpServer) => {
+  const allowedOrigins = [
+    "http://localhost:5173",
+    process.env.FRONTEND_URL,
+  ].filter(Boolean);
+
   const io = new Server(httpServer, {
     cors: {
-      origin: "http://localhost:5173",
+      origin: allowedOrigins,
       credentials: true,
       methods: ["GET", "POST", "PATCH", "DELETE"],
     },
   });
 
-  // Authenticate every socket connection using the HttpOnly cookie.
+  // Authenticate every socket connection using HttpOnly cookies.
   io.use(async (socket, next) => {
     try {
       const cookieHeader = socket.handshake.headers.cookie || "";
@@ -62,7 +68,10 @@ const createSocketServer = (httpServer) => {
 
       next();
     } catch (error) {
-      logger.warn("Socket authentication failed", { reason: error.message });
+      logger.warn("Socket authentication failed", {
+        reason: error.message,
+      });
+
       next(new Error("Invalid or expired authentication"));
     }
   });
