@@ -4,82 +4,77 @@ require("dotenv").config({
   override: false,
 });
 
-// Display unexpected startup errors in Render logs
 process.on("uncaughtException", (error) => {
-  console.error("UNCAUGHT EXCEPTION:");
-  console.error(error);
+  console.error("UNCAUGHT EXCEPTION:", error);
 });
 
-process.on("unhandledRejection", (reason) => {
-  console.error("UNHANDLED PROMISE REJECTION:");
-  console.error(reason);
+process.on("unhandledRejection", (error) => {
+  console.error("UNHANDLED REJECTION:", error);
 });
 
-const http = require("http");
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
+const http = require("http");
+const { Server } = require("socket.io");
 
+const connectDB = require("./config/dbConfig");
+
+const taskGroupRoutes = require("./routes/taskGroupRoutes");
 const projectRoutes = require("./routes/projectRoutes");
 const employeeRoutes = require("./routes/employeeRoutes");
 const taskRoutes = require("./routes/taskRoutes");
 const fileRoutes = require("./routes/fileRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 
-const logger = require("./config/logger");
-const requestLogger = require("./middleware/requestLogger");
-const connectDB = require("./config/dbConfig");
-const createSocketServer = require("./socket/socket");
-
 const app = express();
+const server = http.createServer(app);
 
-// Allowed frontend origins
+// CORS CONFIGURATION
 const allowedOrigins = [
   "http://localhost:5173",
+  "http://localhost:5174",
   "https://pulseworkai-2mk7.vercel.app",
   process.env.FRONTEND_URL,
-].filter(Boolean);
+]
+  .filter(Boolean)
+  .map((origin) => origin.trim().replace(/\/$/, ""));
 
-// CORS configuration
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      // Allow requests without an Origin header.
+      if (!origin) {
         return callback(null, true);
       }
 
-      console.error("Blocked CORS origin:", origin);
+      const normalizedOrigin = origin.replace(/\/$/, "");
 
-      return callback(
-        new Error("Not allowed by CORS: " + origin)
-      );
+      if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+
+      console.log("CORS blocked origin:", origin);
+      return callback(new Error("Not allowed by CORS"));
     },
-
     credentials: true,
-
-    methods: [
-      "GET",
-      "POST",
-      "PUT",
-      "PATCH",
-      "DELETE",
-      "OPTIONS",
-    ],
-
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization",
-    ],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
 
-// Middleware
-app.use(express.json({ limit: "10mb" }));
+// MIDDLEWARE
+app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-app.use(requestLogger);
 
-// Health check
+// REQUEST LOGGER
+app.use((req, res, next) => {
+  console.log(`${req.method} ${req.originalUrl}`);
+  next();
+});
+
+// HEALTH CHECK
 app.get("/", (req, res) => {
   res.status(200).json({
     success: true,
@@ -87,97 +82,81 @@ app.get("/", (req, res) => {
   });
 });
 
-// HTTP server and Socket.IO
-const server = http.createServer(app);
+// SOCKET.IO
+const io = new Server(server, {
+  cors: {
+    origin: allowedOrigins,
+    credentials: true,
+    methods: ["GET", "POST"],
+  },
+});
 
-const io = createSocketServer(server);
 app.set("io", io);
 
-// API routes
+io.on("connection", (socket) => {
+  console.log("Socket connected:", socket.id);
+
+  socket.on("disconnect", () => {
+    console.log("Socket disconnected:", socket.id);
+  });
+});
+
+// AUTH COOKIE DIAGNOSTIC
+app.use((req, res, next) => {
+  if (req.path.includes("/employees/login")) {
+    console.log("Login request received");
+    console.log("Origin:", req.headers.origin);
+    console.log("Cookies received:", Object.keys(req.cookies || {}));
+  }
+
+  next();
+});
+
+// TASK GROUP ROUTES
+app.use("/api/task-groups", taskGroupRoutes);
+
+// API ROUTES
 app.use("/api/projects", projectRoutes);
 app.use("/api/employees", employeeRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/files", fileRoutes);
 app.use("/api/notifications", notificationRoutes);
 
-// API not found
+// API NOT FOUND
 app.use("/api", (req, res) => {
-  logger.warn("Route not found", {
-    method: req.method,
-    url: req.originalUrl,
-  });
-
   res.status(404).json({
-    message: "Route not found.",
+    success: false,
+    message: "API route not found",
   });
 });
 
-// Global error handler
-app.use((err, req, res, next) => {
-  console.error("REQUEST ERROR:", err);
+// GLOBAL ERROR HANDLER
+app.use((error, req, res, next) => {
+  console.error("SERVER ERROR:", error);
 
-  logger.error(err.message, {
-    stack: err.stack,
-    method: req.method,
-    url: req.originalUrl,
-    user: req.user
-      ? {
-          id: String(req.user._id),
-          role: req.user.accountRole,
-        }
-      : undefined,
-  });
-
-  if (err.name === "MulterError") {
-    return res.status(400).json({
-      message:
-        err.code === "LIMIT_FILE_SIZE"
-          ? "File must be smaller than 10 MB."
-          : err.message,
-    });
+  if (res.headersSent) {
+    return next(error);
   }
 
-  if (err.message === "This file type is not allowed.") {
-    return res.status(400).json({
-      message: err.message,
-    });
-  }
-
-  if (err.name === "CastError") {
-    return res.status(404).json({
-      message: "Record not found.",
-    });
-  }
-
-  res.status(err.status || 500).json({
-    message:
-      process.env.NODE_ENV === "production"
-        ? "Server error."
-        : err.message || "Server error.",
+  res.status(error.status || 500).json({
+    success: false,
+    message: error.message || "Internal server error",
   });
 });
 
-// Render provides PORT automatically
+// START SERVER
 const PORT = process.env.PORT || 5000;
 
-// Connect database and start server
 const startServer = async () => {
   try {
-    console.log("Starting PulseWorks AI backend...");
-    console.log("Checking MongoDB connection...");
-
     await connectDB();
 
-    console.log("MongoDB connected successfully!");
-
-    server.listen(PORT, "0.0.0.0", () => {
-      console.log(
-        "PulseWorks AI backend running on port " + PORT
-      );
+    server.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+      console.log("Allowed frontend origins:", allowedOrigins);
     });
   } catch (error) {
-    console.error("BACKEND STARTUP FAILED:");
-    console.error(error);
+    console.error("Server startup failed:", error);
     process.exit(1);
   }
 };
