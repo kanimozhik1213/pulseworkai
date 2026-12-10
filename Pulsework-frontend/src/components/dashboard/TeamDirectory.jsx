@@ -1,6 +1,5 @@
 
 import { useEffect, useRef, useState } from "react";
-
 import {
   Plus,
   KeyRound,
@@ -32,7 +31,7 @@ const fmtSize = (bytes = 0) =>
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
-/* ---------- Add employee ---------- */
+/* Add employee */
 
 function AddEmployeeModal({ onClose, onDone }) {
   const { addEmployee } = useApp();
@@ -135,9 +134,7 @@ function AddEmployeeModal({ onClose, onDone }) {
         </div>
 
         {error && (
-          <p className="ml-2 text-sm text-[#ff9bb8]">
-            {error}
-          </p>
+          <p className="ml-2 text-sm text-[#ff9bb8]">{error}</p>
         )}
 
         <div className="flex justify-end gap-3 pt-2">
@@ -158,7 +155,7 @@ function AddEmployeeModal({ onClose, onDone }) {
   );
 }
 
-/* ---------- EDIT EMPLOYEE ---------- */
+/* Edit employee */
 
 function EditEmployeeModal({ employee, onClose, onDone }) {
   const { updateEmployee } = useApp();
@@ -184,7 +181,6 @@ function EditEmployeeModal({ employee, onClose, onDone }) {
 
   const submit = async (e) => {
     e.preventDefault();
-
     setError("");
     setBusy(true);
 
@@ -222,7 +218,6 @@ function EditEmployeeModal({ employee, onClose, onDone }) {
   return (
     <Modal title="Edit Employee Details" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
-
         <div>
           <label className="d-label">Employee Name *</label>
           <input
@@ -267,9 +262,7 @@ function EditEmployeeModal({ employee, onClose, onDone }) {
         </div>
 
         {error && (
-          <p className="ml-2 text-sm text-[#ff9bb8]">
-            {error}
-          </p>
+          <p className="ml-2 text-sm text-[#ff9bb8]">{error}</p>
         )}
 
         <div className="flex justify-end gap-3 pt-2">
@@ -282,21 +275,16 @@ function EditEmployeeModal({ employee, onClose, onDone }) {
             Cancel
           </button>
 
-          <button
-            type="submit"
-            className="d-btn"
-            disabled={busy}
-          >
+          <button type="submit" className="d-btn" disabled={busy}>
             {busy ? "Updating..." : "Save Changes"}
           </button>
         </div>
-
       </form>
     </Modal>
   );
 }
 
-/* ---------- Change password ---------- */
+/* Change password */
 
 function ChangePasswordModal({ employee, onClose, onDone }) {
   const { changePassword } = useApp();
@@ -307,7 +295,6 @@ function ChangePasswordModal({ employee, onClose, onDone }) {
 
   const submit = async (e) => {
     e.preventDefault();
-
     setError("");
     setBusy(true);
 
@@ -356,9 +343,7 @@ function ChangePasswordModal({ employee, onClose, onDone }) {
         </div>
 
         {error && (
-          <p className="ml-2 text-sm text-[#ff9bb8]">
-            {error}
-          </p>
+          <p className="ml-2 text-sm text-[#ff9bb8]">{error}</p>
         )}
 
         <div className="flex justify-end gap-3 pt-2">
@@ -379,7 +364,7 @@ function ChangePasswordModal({ employee, onClose, onDone }) {
   );
 }
 
-/* ---------- Delete confirm ---------- */
+/* Delete employee */
 
 function DeleteModal({ employee, onClose, onDone }) {
   const { deleteEmployee } = useApp();
@@ -416,7 +401,6 @@ function DeleteModal({ employee, onClose, onDone }) {
           {employee.name}
         </span>{" "}
         ({employee.employeeId})?
-
         Their account, profile picture, reports and assigned tasks
         will be removed. This cannot be undone.
       </p>
@@ -442,7 +426,7 @@ function DeleteModal({ employee, onClose, onDone }) {
   );
 }
 
-/* ---------- View employee + reports ---------- */
+/* View employee and reports */
 
 function ViewEmployeeModal({
   employee,
@@ -461,20 +445,29 @@ function ViewEmployeeModal({
   const load = async () => {
     setLoading(true);
 
-    const result = await getEmployeeReports(employee.employeeId);
+    try {
+      const result = await getEmployeeReports(employee.employeeId);
 
-    if (result.success) {
-      setReports(result.files);
-      setError("");
-    } else {
-      setError(result.message);
+      if (result.success) {
+        setReports(result.files);
+        setError("");
+      } else {
+        setError(result.message);
+      }
+    } catch (loadError) {
+      setError(loadError.message || "Unable to load reports.");
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   };
 
   useEffect(() => {
-    load();
+    const timer = setTimeout(() => {
+      void load();
+    }, 0);
+
+    return () => clearTimeout(timer);
+    // load uses the current employee and refreshKey values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employee.employeeId, refreshKey]);
 
@@ -482,7 +475,7 @@ function ViewEmployeeModal({
     const result = await deleteReport(file._id);
 
     if (result.success) {
-      load();
+      void load();
     } else {
       setError(result.message);
     }
@@ -630,7 +623,7 @@ function ViewEmployeeModal({
   );
 }
 
-/* ---------- Main Team Directory ---------- */
+/* Main team directory */
 
 export default function TeamDirectory() {
   const {
@@ -653,10 +646,8 @@ export default function TeamDirectory() {
   const fileRef = useRef(null);
   const targetRef = useRef(null);
 
-  const showOk = (text) =>
-    setNotice({ type: "ok", text });
+  const showOk = (text) => setNotice({ type: "ok", text });
 
-  // Report upload
   const pickReport = (employee) => {
     targetRef.current = employee;
     fileRef.current?.click();
@@ -826,10 +817,7 @@ export default function TeamDirectory() {
                   <CapacityMeter active={n} />
                 </div>
 
-                {/* MANAGER ACTION BUTTONS */}
-
                 <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[rgba(243,183,211,.12)] pt-4">
-
                   <button
                     className="d-btn-ghost !py-1.5 text-sm"
                     onClick={() => {
@@ -850,10 +838,8 @@ export default function TeamDirectory() {
                     {uploading ? "Uploading..." : "Report"}
                   </button>
 
-                  {/* NEW EDIT BUTTON */}
-
                   <button
-                    className="d-btn-ghost !py-1.5 text-sm !border-[#d98aab]/50 !text-[#f0cde0]"
+                    className="d-btn-ghost !border-[#d98aab]/50 !py-1.5 text-sm !text-[#f0cde0]"
                     onClick={() => {
                       setNotice(null);
                       setEditTarget(e);
@@ -891,16 +877,12 @@ export default function TeamDirectory() {
         </div>
       )}
 
-      {/* ADD EMPLOYEE */}
-
       {adding && (
         <AddEmployeeModal
           onClose={() => setAdding(false)}
           onDone={showOk}
         />
       )}
-
-      {/* EDIT EMPLOYEE */}
 
       {editTarget && (
         <EditEmployeeModal
@@ -910,8 +892,6 @@ export default function TeamDirectory() {
         />
       )}
 
-      {/* CHANGE PASSWORD */}
-
       {pwTarget && (
         <ChangePasswordModal
           employee={pwTarget}
@@ -919,8 +899,6 @@ export default function TeamDirectory() {
           onDone={showOk}
         />
       )}
-
-      {/* DELETE EMPLOYEE */}
 
       {deleteTarget && (
         <DeleteModal
@@ -935,8 +913,6 @@ export default function TeamDirectory() {
           }}
         />
       )}
-
-      {/* VIEW EMPLOYEE */}
 
       {viewEmployee && (
         <ViewEmployeeModal

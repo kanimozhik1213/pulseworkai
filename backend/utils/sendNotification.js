@@ -1,44 +1,74 @@
+
 const Notification = require("../models/Notification");
 const logger = require("../config/logger");
 
 const sendNotification = async (io, recipient, data) => {
-  if (!recipient) return null;
+  try {
+    if (!recipient) return null;
 
-  const notification = await Notification.create({
-    recipient: recipient._id,
-    title: data.title,
-    message: data.message,
-    type: data.type,
-    relatedTask: data.relatedTask || null,
-  });
+    const recipientId = recipient._id || recipient;
 
-  const result = notification.toObject();
+    const notification = await Notification.create({
+      recipient: recipientId,
+      title: data.title,
+      message: data.message,
+      type: data.type,
+      relatedTask: data.relatedTask || null,
+      relatedGroup: data.relatedGroup || null,
+      relatedProject: data.relatedProject || null,
+    });
 
-  const role = String(recipient.accountRole).toLowerCase();
-  const room =
-    role === "manager" ? "managers" : `employee:${recipient.employeeId}`;
+    const result = notification.toObject();
 
-  io?.to(room).emit("notification:new", result);
+    // Send real-time notification when recipient details are available.
+    if (io && recipient.employeeId) {
+      const role = String(recipient.accountRole || "").toLowerCase();
 
-  logger.debug("Notification sent", {
-    room,
-    type: data.type,
-    id: String(notification._id),
-  });
+      const room =
+        role === "manager"
+          ? "managers"
+          : `employee:${recipient.employeeId}`;
 
-  return result;
+      io.to(room).emit("notification:new", result);
+    }
+
+    logger.info("Notification created", {
+      recipient: String(recipientId),
+      type: data.type,
+      id: String(notification._id),
+    });
+
+    return result;
+  } catch (error) {
+    logger.error("Notification creation failed", {
+      message: error.message,
+    });
+
+    throw error;
+  }
 };
 
-// parallel: all employees get it at the same time
 const notifyAllEmployees = async (io, employees, data) => {
-  await Promise.all(
-    employees.map((employee) => sendNotification(io, employee, data))
+  if (!Array.isArray(employees) || employees.length === 0) {
+    return [];
+  }
+
+  return Promise.all(
+    employees.map((employee) =>
+      sendNotification(io, employee, data)
+    )
   );
 };
 
 const notifyAllManagers = async (io, managers, data) => {
-  await Promise.all(
-    managers.map((manager) => sendNotification(io, manager, data))
+  if (!Array.isArray(managers) || managers.length === 0) {
+    return [];
+  }
+
+  return Promise.all(
+    managers.map((manager) =>
+      sendNotification(io, manager, data)
+    )
   );
 };
 

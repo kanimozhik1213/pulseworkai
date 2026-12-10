@@ -27,7 +27,7 @@ function RegisterForm({ onLogin }) {
       <span className="berry" style={{ left: "8%", top: 40 }} />
       <div className="veil" />
 
-      <div className="content fl-card">
+      <div className="content fl-card w-full max-w-[720px]">
         <p className="fl-eyebrow">PULSEWORKS-AI</p>
 
         <h2 className="serif text-center text-4xl font-semibold leading-tight">

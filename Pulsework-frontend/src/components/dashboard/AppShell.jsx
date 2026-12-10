@@ -1,7 +1,8 @@
-
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
+
 import {
+  House,
   LayoutDashboard,
   KanbanSquare,
   UserPlus,
@@ -9,6 +10,8 @@ import {
   LogOut,
   Globe,
   LockKeyhole,
+  Users,
+  FolderKanban,
 } from "lucide-react";
 
 import { AppProvider, useApp } from "./AppContext";
@@ -16,10 +19,13 @@ import PulseDashboard from "./PulseDashboard";
 import TaskBoard from "./TaskBoard";
 import TeamDirectory from "./TeamDirectory";
 import EmployeeProfile from "./EmployeeProfile";
+import TaskGroups from "./TaskGroups";
+import GroupProjects from "./GroupProjects";
+import NotificationCenter from "./NotificationCenter";
+
 import { Avatar } from "./ui";
 import logo from "../ui/logo.png";
 import robot from "../ui/ai-robot.png";
-import NotificationCenter from "./NotificationCenter";
 
 const PULSE_PATH =
   "M0 100 H140 L160 100 L172 60 L184 100 L200 100 " +
@@ -31,90 +37,488 @@ const PULSE_PATH =
 const css = `
 @import url('https://fonts.googleapis.com/css2?family=Pinyon+Script&family=Cormorant+Garamond:wght@500;600;700&family=Jost:wght@300;400;500;600&display=swap');
 
-.dash{position:relative;isolation:isolate;font-family:'Jost',system-ui,sans-serif;color:#fbeaf2;min-height:100vh;background:#12060f}
-.dash .serif{font-family:'Cormorant Garamond',Georgia,serif}
-.dash .script{font-family:'Pinyon Script',cursive;font-weight:400}
+.dash {
+  position:relative;
+  isolation:isolate;
+  font-family:'Jost',system-ui,sans-serif;
+  color:#fbeaf2;
+  min-height:100vh;
+  background:#12060f;
+  overflow:visible;
+}
 
-.d-glow{position:fixed;inset:0;z-index:-4;pointer-events:none;
-  background:radial-gradient(45% 55% at 16% 48%,rgba(200,40,190,.32),transparent 70%)}
-.d-robot{position:fixed;z-index:-2;left:-8vw;top:72px;height:calc(100vh - 72px);width:auto;max-width:none;pointer-events:none;
-  -webkit-mask-image:linear-gradient(90deg,#000 65%,transparent 100%);mask-image:linear-gradient(90deg,#000 65%,transparent 100%);
-  transition:opacity .4s}
-.d-robot.dim{opacity:.35}
-.d-shade{position:fixed;left:0;right:0;top:72px;bottom:0;z-index:-1;pointer-events:none;
-  background:linear-gradient(180deg,#12060f 0%,rgba(18,6,15,0) 14%),linear-gradient(0deg,rgba(18,6,15,.7) 0%,rgba(18,6,15,0) 25%)}
-.d-pulse{position:fixed;z-index:-3;left:22%;right:0;top:calc(72px + 22vh);height:170px;overflow:hidden;pointer-events:none}
-.d-track,.d-fly{fill:none;stroke-linecap:round;stroke-linejoin:round}
-.d-track{stroke:rgba(255,77,157,.22);stroke-width:2}
-.d-fly{stroke-dashoffset:1;animation-duration:4.2s;animation-timing-function:linear;animation-iteration-count:infinite}
-.d-fly--glow{stroke:#ff4d9d;stroke-width:12;opacity:.9;stroke-dasharray:.3 3;animation-name:d-long}
-.d-fly--long{stroke:#ff4d9d;stroke-width:3;opacity:.45;stroke-dasharray:.3 3;animation-name:d-long}
-.d-fly--mid{stroke:#ff8fc4;stroke-width:3.5;opacity:.85;stroke-dasharray:.12 3;animation-name:d-mid}
-.d-fly--head{stroke:#fff;stroke-width:4.5;stroke-dasharray:.03 3;animation-name:d-head;
-  filter:drop-shadow(0 0 6px #ff4d9d) drop-shadow(0 0 14px #ff4d9d)}
-@keyframes d-long{0%{stroke-dashoffset:.3}85%,100%{stroke-dashoffset:-1}}
-@keyframes d-mid{0%{stroke-dashoffset:.12}85%,100%{stroke-dashoffset:-1.18}}
-@keyframes d-head{0%{stroke-dashoffset:.03}85%,100%{stroke-dashoffset:-1.27}}
-@media (max-width:900px){.d-robot{opacity:.25;left:0}.d-robot.dim{opacity:.15}}
-@media (prefers-reduced-motion:reduce){.d-fly{animation:none}.d-fly--glow,.d-fly--long,.d-fly--mid{display:none}}
+.dash .serif {
+  font-family:'Cormorant Garamond',Georgia,serif;
+}
 
-.d-muted{color:#c9a5b6}
-.d-panel{background:rgba(24,9,20,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-  border:1px solid rgba(243,183,211,.18);border-radius:20px;box-shadow:0 14px 34px rgba(0,0,0,.35)}
-.d-label{display:block;margin-bottom:.3rem;margin-left:.2rem;font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:#d98aab;font-weight:500}
-.d-field{width:100%;border-radius:12px;padding:.6rem .9rem;background:rgba(18,6,15,.9);color:#fbeaf2;
-  border:1px solid rgba(217,138,171,.4);outline:none;font:inherit;font-size:.92rem;transition:border .15s,box-shadow .15s}
-.d-field:focus{border-color:#ff4d9d;box-shadow:0 0 0 3px rgba(255,77,157,.2)}
-.d-field::placeholder{color:#c9a5b6;opacity:.7}
-.d-field option{background:#12060f;color:#fbeaf2}
-.d-field[type="date"]{color-scheme:dark}
-.d-pill{width:100%;border-radius:999px;padding:.8rem 1.3rem;background:rgba(18,6,15,.9);color:#fbeaf2;
-  border:1.5px solid rgba(217,138,171,.45);outline:none;font:inherit;font-size:.92rem;transition:border .15s,box-shadow .15s}
-.d-pill:focus{border-color:#ff4d9d;box-shadow:0 0 0 3px rgba(255,77,157,.22)}
-.d-pill::placeholder{color:#c9a5b6;opacity:.8}
-.d-btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;border-radius:999px;padding:.55rem 1.2rem;font-weight:600;
-  background:#b8386d;color:#fff;cursor:pointer;border:1px solid #b8386d;transition:background .2s,box-shadow .2s}
-.d-btn:hover{background:#cc4a82;box-shadow:0 0 20px rgba(255,77,157,.4)}
-.d-btn:disabled{opacity:.5;cursor:not-allowed}
-.d-btn-ghost{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;border-radius:999px;padding:.45rem 1rem;font-weight:500;
-  color:#f3b7d3;background:transparent;border:1px solid #d98aab;cursor:pointer;transition:box-shadow .2s,background .2s}
-.d-btn-ghost:hover{background:rgba(217,138,171,.1);box-shadow:0 0 18px rgba(255,77,157,.25)}
-.d-btn-ghost:disabled{opacity:.35;cursor:not-allowed}
-.d-ai{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.4rem;border-radius:999px;padding:.5rem 1.1rem;font-weight:600;color:#fff;cursor:pointer;
+.dash .script {
+  font-family:'Pinyon Script',cursive;
+  font-weight:400;
+}
+
+.d-glow {
+  position:fixed;
+  inset:0;
+  z-index:-4;
+  pointer-events:none;
+  background:radial-gradient(
+    45% 55% at 16% 48%,
+    rgba(200,40,190,.32),
+    transparent 70%
+  );
+}
+
+.d-robot {
+  position:fixed;
+  z-index:-2;
+  left:-8vw;
+  top:0;
+  height:100vh;
+  height:100dvh;
+  width:auto;
+  max-width:none;
+  max-height:none;
+  object-fit:contain;
+  object-position:left center;
+  pointer-events:none;
+  -webkit-mask-image:linear-gradient(
+    90deg,
+    #000 65%,
+    transparent 100%
+  );
+  mask-image:linear-gradient(
+    90deg,
+    #000 65%,
+    transparent 100%
+  );
+  transition:opacity .4s;
+}
+
+.d-robot.dim {
+  opacity:.35;
+}
+
+.d-shade {
+  position:fixed;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background:
+    linear-gradient(
+      180deg,
+      #12060f 0%,
+      rgba(18,6,15,0) 14%
+    ),
+    linear-gradient(
+      0deg,
+      rgba(18,6,15,.7) 0%,
+      rgba(18,6,15,0) 25%
+    );
+}
+
+.d-pulse {
+  position:fixed;
+  z-index:-3;
+  left:0;
+  top:22vh;
+  width:100vw;
+  height:170px;
+  overflow:visible;
+  pointer-events:none;
+}
+
+.d-track,
+.d-fly {
+  fill:none;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+
+.d-track {
+  stroke:rgba(255,77,157,.22);
+  stroke-width:2;
+}
+
+.d-fly {
+  stroke-dashoffset:1;
+  animation-duration:4.2s;
+  animation-timing-function:linear;
+  animation-iteration-count:infinite;
+}
+
+.d-fly--glow {
+  stroke:#ff4d9d;
+  stroke-width:12;
+  opacity:.9;
+  stroke-dasharray:.3 3;
+  animation-name:d-long;
+}
+
+.d-fly--long {
+  stroke:#ff4d9d;
+  stroke-width:3;
+  opacity:.45;
+  stroke-dasharray:.3 3;
+  animation-name:d-long;
+}
+
+.d-fly--mid {
+  stroke:#ff8fc4;
+  stroke-width:3.5;
+  opacity:.85;
+  stroke-dasharray:.12 3;
+  animation-name:d-mid;
+}
+
+.d-fly--head {
+  stroke:#fff;
+  stroke-width:4.5;
+  stroke-dasharray:.03 3;
+  animation-name:d-head;
+  filter:
+    drop-shadow(0 0 6px #ff4d9d)
+    drop-shadow(0 0 14px #ff4d9d);
+}
+
+@keyframes d-long {
+  0% { stroke-dashoffset:.3; }
+  85%,100% { stroke-dashoffset:-1; }
+}
+
+@keyframes d-mid {
+  0% { stroke-dashoffset:.12; }
+  85%,100% { stroke-dashoffset:-1.18; }
+}
+
+@keyframes d-head {
+  0% { stroke-dashoffset:.03; }
+  85%,100% { stroke-dashoffset:-1.27; }
+}
+
+@media (max-width:900px) {
+  .d-robot {
+    opacity:.25;
+    left:0;
+  }
+
+  .d-robot.dim {
+    opacity:.15;
+  }
+
+  .d-pulse {
+    top:24vh;
+    height:130px;
+  }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .d-fly {
+    animation:none;
+  }
+
+  .d-fly--glow,
+  .d-fly--long,
+  .d-fly--mid {
+    display:none;
+  }
+}
+
+.d-muted {
+  color:#c9a5b6;
+}
+
+.d-panel {
+  background:rgba(24,9,20,.62);
+  backdrop-filter:blur(10px);
+  -webkit-backdrop-filter:blur(10px);
+  border:1px solid rgba(243,183,211,.18);
+  border-radius:20px;
+  box-shadow:0 14px 34px rgba(0,0,0,.35);
+}
+
+.d-label {
+  display:block;
+  margin-bottom:.3rem;
+  margin-left:.2rem;
+  font-size:.72rem;
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:#d98aab;
+  font-weight:500;
+}
+
+.d-field {
+  width:100%;
+  border-radius:12px;
+  padding:.6rem .9rem;
+  background:rgba(18,6,15,.9);
+  color:#fbeaf2;
+  border:1px solid rgba(217,138,171,.4);
+  outline:none;
+  font:inherit;
+  font-size:.92rem;
+  transition:border .15s,box-shadow .15s;
+}
+
+.d-field:focus {
+  border-color:#ff4d9d;
+  box-shadow:0 0 0 3px rgba(255,77,157,.2);
+}
+
+.d-field::placeholder {
+  color:#c9a5b6;
+  opacity:.7;
+}
+
+.d-field option {
+  background:#12060f;
+  color:#fbeaf2;
+}
+
+.d-field[type="date"] {
+  color-scheme:dark;
+}
+
+.d-pill {
+  width:100%;
+  border-radius:999px;
+  padding:.8rem 1.3rem;
+  background:rgba(18,6,15,.9);
+  color:#fbeaf2;
+  border:1.5px solid rgba(217,138,171,.45);
+  outline:none;
+  font:inherit;
+  font-size:.92rem;
+  transition:border .15s,box-shadow .15s;
+}
+
+.d-pill:focus {
+  border-color:#ff4d9d;
+  box-shadow:0 0 0 3px rgba(255,77,157,.22);
+}
+
+.d-pill::placeholder {
+  color:#c9a5b6;
+  opacity:.8;
+}
+
+.d-btn {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:.4rem;
+  border-radius:999px;
+  padding:.55rem 1.2rem;
+  font-weight:600;
+  background:#b8386d;
+  color:#fff;
+  cursor:pointer;
+  border:1px solid #b8386d;
+  transition:background .2s,box-shadow .2s;
+}
+
+.d-btn:hover {
+  background:#cc4a82;
+  box-shadow:0 0 20px rgba(255,77,157,.4);
+}
+
+.d-btn:disabled {
+  opacity:.5;
+  cursor:not-allowed;
+}
+
+.d-btn-ghost {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:.4rem;
+  border-radius:999px;
+  padding:.45rem 1rem;
+  font-weight:500;
+  color:#f3b7d3;
+  background:transparent;
+  border:1px solid #d98aab;
+  cursor:pointer;
+  transition:box-shadow .2s,background .2s;
+}
+
+.d-btn-ghost:hover {
+  background:rgba(217,138,171,.1);
+  box-shadow:0 0 18px rgba(255,77,157,.25);
+}
+
+.d-btn-ghost:disabled {
+  opacity:.35;
+  cursor:not-allowed;
+}
+
+.d-ai {
+  position:relative;
+  overflow:hidden;
+  display:inline-flex;
+  align-items:center;
+  gap:.4rem;
+  border-radius:999px;
+  padding:.5rem 1.1rem;
+  font-weight:600;
+  color:#fff;
+  cursor:pointer;
   border:1.5px solid transparent;
-  background:linear-gradient(#1a0b22,#1a0b22) padding-box,linear-gradient(90deg,#6366f1,#a855f7,#ec4899) border-box;
-  box-shadow:0 0 18px rgba(139,92,246,.35);transition:box-shadow .2s}
-.d-ai:hover{box-shadow:0 0 28px rgba(168,85,247,.6)}
-.d-ai:disabled{cursor:wait}
-.d-sheen{position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.3) 50%,transparent 80%);transform:translateX(-100%);animation:d-sheen .9s linear infinite}
-@keyframes d-sheen{to{transform:translateX(100%)}}
-.d-shimmer{background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.18),rgba(255,255,255,.05));background-size:200% 100%;animation:d-shim 1.1s linear infinite}
-@keyframes d-shim{to{background-position:-200% 0}}
-.d-caret{animation:d-blink 1s steps(1) infinite}
-@keyframes d-blink{50%{opacity:0}}
-.d-live{animation:d-pulse 1.4s ease-in-out infinite}
-@keyframes d-pulse{50%{opacity:.3}}
-.d-ai-box{border-radius:16px;padding:1rem 1.2rem;border:1px solid rgba(139,92,246,.45);backdrop-filter:blur(10px);
-  background:linear-gradient(120deg,rgba(99,102,241,.2),rgba(236,72,153,.14))}
-.d-tag{border-radius:999px;padding:.1rem .6rem;font-size:.72rem;background:rgba(243,183,211,.1);border:1px solid rgba(243,183,211,.22);color:#f3b7d3}
-.d-col{border-radius:20px;padding:.9rem;background:rgba(18,6,15,.5);backdrop-filter:blur(6px);border:1px dashed rgba(243,183,211,.22);min-height:280px;transition:border-color .15s,background .15s}
-.d-col.over{border-color:#ff4d9d;background:rgba(184,56,109,.16)}
-.d-card{border-radius:16px;padding:.85rem;background:rgba(34,13,28,.88);border:1px solid rgba(243,183,211,.16);transition:transform .15s,border-color .15s}
-.d-card:hover{border-color:rgba(255,77,157,.5);transform:translateY(-2px)}
+  background:
+    linear-gradient(#1a0b22,#1a0b22) padding-box,
+    linear-gradient(90deg,#6366f1,#a855f7,#ec4899) border-box;
+  box-shadow:0 0 18px rgba(139,92,246,.35);
+  transition:box-shadow .2s;
+}
 
-.d-nav{display:inline-flex;align-items:center;gap:.5rem;border-radius:999px;padding:.5rem 1.05rem;color:#e8cfdc;cursor:pointer;font-weight:500;transition:background .15s,box-shadow .15s}
-.d-nav:hover{background:rgba(243,183,211,.1)}
-.d-nav.active{background:#b8386d;color:#fff;box-shadow:0 0 18px rgba(255,77,157,.4)}
+.d-ai:hover {
+  box-shadow:0 0 28px rgba(168,85,247,.6);
+}
+
+.d-ai:disabled {
+  cursor:wait;
+}
+
+.d-sheen {
+  position:absolute;
+  inset:0;
+  background:linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(255,255,255,.3) 50%,
+    transparent 80%
+  );
+  transform:translateX(-100%);
+  animation:d-sheen .9s linear infinite;
+}
+
+@keyframes d-sheen {
+  to { transform:translateX(100%); }
+}
+
+.d-shimmer {
+  background:linear-gradient(
+    90deg,
+    rgba(255,255,255,.05),
+    rgba(255,255,255,.18),
+    rgba(255,255,255,.05)
+  );
+  background-size:200% 100%;
+  animation:d-shim 1.1s linear infinite;
+}
+
+@keyframes d-shim {
+  to { background-position:-200% 0; }
+}
+
+.d-caret {
+  animation:d-blink 1s steps(1) infinite;
+}
+
+@keyframes d-blink {
+  50% { opacity:0; }
+}
+
+.d-live {
+  animation:d-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes d-pulse {
+  50% { opacity:.3; }
+}
+
+.d-ai-box {
+  border-radius:16px;
+  padding:1rem 1.2rem;
+  border:1px solid rgba(139,92,246,.45);
+  backdrop-filter:blur(10px);
+  background:linear-gradient(
+    120deg,
+    rgba(99,102,241,.2),
+    rgba(236,72,153,.14)
+  );
+}
+
+.d-tag {
+  border-radius:999px;
+  padding:.1rem .6rem;
+  font-size:.72rem;
+  background:rgba(243,183,211,.1);
+  border:1px solid rgba(243,183,211,.22);
+  color:#f3b7d3;
+}
+
+.d-col {
+  border-radius:20px;
+  padding:.9rem;
+  background:rgba(18,6,15,.5);
+  backdrop-filter:blur(6px);
+  border:1px dashed rgba(243,183,211,.22);
+  min-height:280px;
+  transition:border-color .15s,background .15s;
+}
+
+.d-col.over {
+  border-color:#ff4d9d;
+  background:rgba(184,56,109,.16);
+}
+
+.d-card {
+  border-radius:16px;
+  padding:.85rem;
+  background:rgba(34,13,28,.88);
+  border:1px solid rgba(243,183,211,.16);
+  transition:transform .15s,border-color .15s;
+}
+
+.d-card:hover {
+  border-color:rgba(255,77,157,.5);
+  transform:translateY(-2px);
+}
+
+.d-nav {
+  display:inline-flex;
+  align-items:center;
+  gap:.5rem;
+  border-radius:999px;
+  padding:.5rem 1.05rem;
+  color:#e8cfdc;
+  cursor:pointer;
+  font-weight:500;
+  transition:background .15s,box-shadow .15s;
+}
+
+.d-nav:hover {
+  background:rgba(243,183,211,.1);
+}
+
+.d-nav.active {
+  background:#b8386d;
+  color:#fff;
+  box-shadow:0 0 18px rgba(255,77,157,.4);
+}
 `;
 
 const NAV = [
+  { key: "home", label: "Home", icon: House },
   { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "board", label: "Task Board", icon: KanbanSquare },
-  { key: "team", label: "Add Employee", icon: UserPlus, managerOnly: true },
-  { key: "profile", label: "My Profile", icon: UserRound, employeeOnly: true },
+  {
+    key: "team",
+    label: "Add Employee",
+    icon: UserPlus,
+    managerOnly: true,
+  },
+  { key: "groups", label: "Task Groups", icon: Users },
+  { key: "projects", label: "Group Projects", icon: FolderKanban },
+  {
+    key: "profile",
+    label: "My Profile",
+    icon: UserRound,
+    employeeOnly: true,
+  },
 ];
 
-/* Fixed AI background used on every screen */
 function Frame({ dim, children }) {
   return (
     <div className="dash">
@@ -124,24 +528,56 @@ function Frame({ dim, children }) {
 
       <svg
         className="d-pulse"
-        viewBox="100 0 1100 190"
+        viewBox="0 0 1200 190"
         preserveAspectRatio="none"
         aria-hidden="true"
       >
         <defs>
-          <filter id="dBlur" x="-5%" y="-60%" width="110%" height="220%">
+          <filter
+            id="dBlur"
+            x="-5%"
+            y="-60%"
+            width="110%"
+            height="220%"
+          >
             <feGaussianBlur stdDeviation="7" />
           </filter>
         </defs>
 
         <path d={PULSE_PATH} className="d-track" />
-        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--glow" filter="url(#dBlur)" />
-        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--long" />
-        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--mid" />
-        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--head" />
+
+        <path
+          d={PULSE_PATH}
+          pathLength="1"
+          className="d-fly d-fly--glow"
+          filter="url(#dBlur)"
+        />
+
+        <path
+          d={PULSE_PATH}
+          pathLength="1"
+          className="d-fly d-fly--long"
+        />
+
+        <path
+          d={PULSE_PATH}
+          pathLength="1"
+          className="d-fly d-fly--mid"
+        />
+
+        <path
+          d={PULSE_PATH}
+          pathLength="1"
+          className="d-fly d-fly--head"
+        />
       </svg>
 
-      <img src={robot} alt="" className={`d-robot ${dim ? "dim" : ""}`} />
+      <img
+        src={robot}
+        alt=""
+        className={`d-robot ${dim ? "dim" : ""}`}
+      />
+
       <div className="d-shade" aria-hidden="true" />
 
       {children}
@@ -157,6 +593,7 @@ function Brand() {
         alt="PulseWorks-AI"
         className="h-10 w-10 shrink-0 rounded-xl object-cover"
       />
+
       <span className="serif hidden text-xl font-bold tracking-[0.18em] sm:inline">
         PULSEWORKS<span className="text-[#d98aab]">-AI</span>
       </span>
@@ -165,7 +602,11 @@ function Brand() {
 }
 
 function LoginScreen({ onExit }) {
-  const { loginManager, loginEmployee, employeesError } = useApp();
+  const {
+    loginManager,
+    loginEmployee,
+    employeesError,
+  } = useApp();
 
   const [type, setType] = useState("manager");
   const [employeeId, setEmployeeId] = useState("");
@@ -173,27 +614,34 @@ function LoginScreen({ onExit }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const switchType = (t) => {
-    setType(t);
+  const switchType = (newType) => {
+    setType(newType);
     setError("");
     setPassword("");
     setEmployeeId("");
   };
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const submit = async (event) => {
+    event.preventDefault();
+
     setError("");
     setBusy(true);
 
-    const result =
-      type === "manager"
-        ? await loginManager(password)
-        : await loginEmployee(employeeId, password);
+    try {
+      const result =
+        type === "manager"
+          ? await loginManager(password)
+          : await loginEmployee(employeeId, password);
 
-    setBusy(false);
-
-    if (!result.success) {
-      setError(result.message);
+      if (!result.success) {
+        setError(result.message);
+      }
+    } catch (err) {
+      setError(
+        err?.message || "Unable to login. Please try again."
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -204,8 +652,13 @@ function LoginScreen({ onExit }) {
           <Brand />
 
           {onExit && (
-            <button className="d-btn-ghost" onClick={onExit}>
-              <Globe size={16} /> Back to website
+            <button
+              type="button"
+              className="d-btn-ghost"
+              onClick={onExit}
+            >
+              <Globe size={16} />
+              Back to website
             </button>
           )}
         </div>
@@ -221,7 +674,10 @@ function LoginScreen({ onExit }) {
           </p>
 
           <h2 className="serif mt-2 text-center text-4xl font-semibold leading-tight">
-            Welcome <span className="script text-5xl text-[#f3b7d3]">Back</span>
+            Welcome{" "}
+            <span className="script text-5xl text-[#f3b7d3]">
+              Back
+            </span>
           </h2>
 
           <p className="d-muted mt-3 text-center text-sm">
@@ -230,8 +686,16 @@ function LoginScreen({ onExit }) {
 
           <div className="mt-6 grid grid-cols-2 gap-1 rounded-full border border-[#d98aab]/50 p-1">
             {[
-              { key: "manager", label: "Manager", icon: LockKeyhole },
-              { key: "employee", label: "Employee", icon: UserRound },
+              {
+                key: "manager",
+                label: "Manager",
+                icon: LockKeyhole,
+              },
+              {
+                key: "employee",
+                label: "Employee",
+                icon: UserRound,
+              },
             ].map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
@@ -243,20 +707,29 @@ function LoginScreen({ onExit }) {
                     : "text-[#f3b7d3]"
                 }`}
               >
-                <Icon size={15} /> {label}
+                <Icon size={15} />
+                {label}
               </button>
             ))}
           </div>
 
-          <form onSubmit={submit} className="mt-6 flex flex-col gap-4">
+          <form
+            onSubmit={submit}
+            className="mt-6 flex flex-col gap-4"
+          >
             {type === "employee" && (
               <div>
-                <label className="d-label">Employee ID</label>
+                <label className="d-label">
+                  Employee ID
+                </label>
+
                 <input
                   className="d-pill"
                   placeholder="Enter your Employee ID"
                   value={employeeId}
-                  onChange={(e) => setEmployeeId(e.target.value)}
+                  onChange={(event) =>
+                    setEmployeeId(event.target.value)
+                  }
                   autoComplete="username"
                   required
                 />
@@ -264,24 +737,33 @@ function LoginScreen({ onExit }) {
             )}
 
             <div>
-              <label className="d-label">Password</label>
+              <label className="d-label">
+                Password
+              </label>
+
               <input
                 type="password"
                 className="d-pill"
                 placeholder="Enter your password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(event) =>
+                  setPassword(event.target.value)
+                }
                 autoComplete="current-password"
                 required
               />
             </div>
 
             {error && (
-              <p className="ml-3 text-sm text-[#ff9bb8]">{error}</p>
+              <p className="ml-3 text-sm text-[#ff9bb8]">
+                {error}
+              </p>
             )}
 
             {!error && employeesError && (
-              <p className="ml-3 text-sm text-[#fde68a]">{employeesError}</p>
+              <p className="ml-3 text-sm text-[#fde68a]">
+                {employeesError}
+              </p>
             )}
 
             <button
@@ -316,25 +798,19 @@ function AppContent({ onExit }) {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Open Task Board when manager visits the create-task URL.
-  const [page, setPage] = useState(
-    location.pathname === "/manager/createtask"
-      ? "board"
-      : "dashboard"
-  );
-
+  const [page, setPage] = useState("dashboard");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
 
-  // Role-based URL protection.
+  // Protect special routes based on the logged-in role.
+  // Do not call setState inside this effect.
   useEffect(() => {
-    if (location.pathname === "/manager/createtask") {
-      if (role === "employee") {
-        navigate("/dashboard", { replace: true });
-      } else if (role === "manager") {
-        setPage("board");
-      }
+    if (
+      location.pathname === "/manager/createtask" &&
+      role === "employee"
+    ) {
+      navigate("/dashboard", { replace: true });
     }
 
     if (location.pathname === "/employee/createtask") {
@@ -346,7 +822,9 @@ function AppContent({ onExit }) {
     return (
       <Frame>
         <div className="grid min-h-screen place-items-center">
-          <p className="d-muted">Loading workspace...</p>
+          <p className="d-muted">
+            Loading workspace...
+          </p>
         </div>
       </Frame>
     );
@@ -361,18 +839,34 @@ function AppContent({ onExit }) {
   }
 
   const nav = NAV.filter(
-    (n) =>
-      (!n.managerOnly || role === "manager") &&
-      (!n.employeeOnly || role === "employee")
+    (item) =>
+      (!item.managerOnly || role === "manager") &&
+      (!item.employeeOnly || role === "employee")
   );
 
-  const current = nav.some((n) => n.key === page)
-    ? page
+  // The manager create-task URL should display the Task Board.
+  const requestedPage =
+    location.pathname === "/manager/createtask" &&
+    role === "manager"
+      ? "board"
+      : page;
+
+  const current = nav.some(
+    (item) => item.key === requestedPage
+  )
+    ? requestedPage
     : "dashboard";
 
   const handleNavigate = (target, status = "all") => {
     setSelectedStatus(status);
     setPage(target);
+
+    if (
+      location.pathname === "/manager/createtask" ||
+      location.pathname === "/employee/createtask"
+    ) {
+      navigate("/dashboard", { replace: true });
+    }
   };
 
   const handleLogout = () => {
@@ -387,18 +881,30 @@ function AppContent({ onExit }) {
     setProfileBusy(true);
     setProfileMsg("");
 
-    const result = await uploadProfileImage(me.employeeId, file);
+    try {
+      const result = await uploadProfileImage(
+        me.employeeId,
+        file
+      );
 
-    setProfileBusy(false);
-    setProfileMsg(
-      result.success ? "Profile picture updated!" : result.message
-    );
+      setProfileMsg(
+        result.success
+          ? "Profile picture updated!"
+          : result.message
+      );
+    } catch (err) {
+      setProfileMsg(
+        err?.message || "Profile picture upload failed."
+      );
+    } finally {
+      setProfileBusy(false);
+    }
 
     setTimeout(() => setProfileMsg(""), 4000);
   };
 
   return (
-    <Frame dim={current !== "dashboard"}>
+    <Frame dim={current !== "dashboard" && current !== "home"}>
       <header className="sticky top-0 z-20 border-b border-[rgba(243,183,211,.12)] bg-[rgba(18,6,15,.82)] backdrop-blur-md">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 md:px-8">
           <Brand />
@@ -407,8 +913,11 @@ function AppContent({ onExit }) {
             {nav.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
+                type="button"
                 onClick={() => handleNavigate(key)}
-                className={`d-nav ${current === key ? "active" : ""}`}
+                className={`d-nav ${
+                  current === key ? "active" : ""
+                }`}
               >
                 <Icon size={17} className="shrink-0" />
                 <span>{label}</span>
@@ -417,6 +926,11 @@ function AppContent({ onExit }) {
           </nav>
 
           <div className="flex flex-wrap items-center gap-3">
+            <NotificationCenter
+              key={`${role}-${me?.id || me?.employeeId || "user"}`}
+              onOpenBoard={() => handleNavigate("board")}
+            />
+
             {role === "employee" && me && (
               <Avatar
                 name={me.name}
@@ -439,7 +953,9 @@ function AppContent({ onExit }) {
               </p>
 
               {profileBusy && (
-                <p className="text-xs text-[#c4b5fd]">Uploading...</p>
+                <p className="text-xs text-[#c4b5fd]">
+                  Uploading...
+                </p>
               )}
 
               {profileMsg && (
@@ -449,31 +965,51 @@ function AppContent({ onExit }) {
               )}
             </div>
 
-            {/* ADDED: Notification bell and notification panel */}
-            <NotificationCenter
-              onOpenBoard={() => handleNavigate("board")}
-            />
-
             {onExit && (
               <button
+                type="button"
                 className="d-btn-ghost"
                 onClick={onExit}
                 title="Back to website"
               >
                 <Globe size={16} />
-                <span className="hidden lg:inline">Website</span>
+                <span className="hidden lg:inline">
+                  Website
+                </span>
               </button>
             )}
 
-            <button className="d-btn-ghost" onClick={handleLogout}>
+            <button
+              type="button"
+              className="d-btn-ghost"
+              onClick={handleLogout}
+            >
               <LogOut size={16} />
-              <span className="hidden sm:inline">Logout</span>
+              <span className="hidden sm:inline">
+                Logout
+              </span>
             </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
+        {current === "home" && (
+          <section className="d-panel p-6 md:p-10">
+            <p className="text-xs tracking-[0.3em] text-[#d98aab]">
+              PULSEWORKS-AI
+            </p>
+
+            <h1 className="serif mt-3 text-4xl font-semibold md:text-5xl">
+              Welcome to PulseWorks-AI
+            </h1>
+
+            <p className="d-muted mt-3">
+              Your workspace starts here.
+            </p>
+          </section>
+        )}
+
         {current === "dashboard" && (
           <PulseDashboard onNavigate={handleNavigate} />
         )}
@@ -492,6 +1028,14 @@ function AppContent({ onExit }) {
 
         {current === "profile" && role === "employee" && (
           <EmployeeProfile />
+        )}
+
+        {current === "groups" && (
+          <TaskGroups />
+        )}
+
+        {current === "projects" && (
+          <GroupProjects />
         )}
       </main>
     </Frame>

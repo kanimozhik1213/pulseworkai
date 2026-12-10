@@ -1,5 +1,4 @@
-import * as React from "react"
-import { cn } from "cn"
+import { cn } from "cn";
 
 function Card({
   className,
@@ -16,7 +15,7 @@ function Card({
       )}
       {...props}
     />
-  )
+  );
 }
 
 function CardHeader({
@@ -32,7 +31,7 @@ function CardHeader({
       )}
       {...props}
     />
-  )
+  );
 }
 
 function CardTitle({
@@ -48,7 +47,7 @@ function CardTitle({
       )}
       {...props}
     />
-  )
+  );
 }
 
 function CardDescription({
@@ -61,7 +60,7 @@ function CardDescription({
       className={cn("text-sm text-muted-foreground", className)}
       {...props}
     />
-  )
+  );
 }
 
 function CardAction({
@@ -77,7 +76,7 @@ function CardAction({
       )}
       {...props}
     />
-  )
+  );
 }
 
 function CardContent({
@@ -90,7 +89,7 @@ function CardContent({
       className={cn("px-(--card-spacing)", className)}
       {...props}
     />
-  )
+  );
 }
 
 function CardFooter({
@@ -106,7 +105,7 @@ function CardFooter({
       )}
       {...props}
     />
-  )
+  );
 }
 
 export {
@@ -117,4 +116,4 @@ export {
   CardAction,
   CardDescription,
   CardContent,
-}
+};

@@ -1,3 +1,6 @@
+
+/* eslint-disable react-refresh/only-export-components */
+
 import {
   createContext,
   useContext,
@@ -6,7 +9,6 @@ import {
   useCallback,
 } from "react";
 
-import { io } from "socket.io-client";
 import { uid, STATUS_LABEL, getAssigneeId } from "./data";
 import api from "../../config/api";
 
@@ -15,8 +17,9 @@ const Ctx = createContext(null);
 const ACT_KEY = "pulseworks_activity_v6";
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MANAGER_EMPLOYEE_ID = "manager001";
+const TOKEN_KEY = "pulseworks_auth_token";
 
-const API_BASE = String(api.defaults.baseURL || "").replace(/\/api\/?$/, "");
+/* ---------- storage helpers ---------- */
 
 const read = (store, key, fallback) => {
   try {
@@ -35,38 +38,86 @@ const write = (store, key, value) => {
   }
 };
 
-const formatEmployee = (e) => ({
-  id: e._id || e.id,
-  name: e.name,
-  employeeId: e.employeeId,
-  role: e.role,
-  accountRole: e.accountRole || "employee",
-  skills: e.skills || [],
+/* ---------- employee helper ---------- */
+
+const formatEmployee = (employee) => ({
+  id: employee._id || employee.id,
+  name: employee.name,
+  employeeId: employee.employeeId,
+  role: employee.role,
+  accountRole: employee.accountRole || "employee",
+  skills: Array.isArray(employee.skills) ? employee.skills : [],
   profileImage: {
-    url: e.profileImage?.url || "",
-    publicId: e.profileImage?.publicId || "",
+    url: employee.profileImage?.url || "",
+    publicId: employee.profileImage?.publicId || "",
   },
-  createdAt: e.createdAt,
+  createdAt: employee.createdAt,
 });
 
-const formatTask = (task) => {
-  if (!task) return null;
+/* ---------- group helper ---------- */
 
+const getId = (value) => {
+  if (!value) return null;
+
+  if (typeof value === "object") {
+    return value._id || value.id || null;
+  }
+
+  return value;
+};
+
+const formatGroup = (group) => ({
+  ...group,
+  id: group._id || group.id,
+  members: (group.members || []).map((member) => {
+    if (typeof member === "object") {
+      return formatEmployee(member);
+    }
+
+    return member;
+  }),
+  createdBy: getId(group.createdBy),
+});
+
+const groupHasEmployee = (group, employeeId) =>
+  (group?.members || []).some(
+    (member) => String(getId(member)) === String(employeeId)
+  );
+
+/* ---------- task helper ---------- */
+
+const formatTask = (task) => {
   const assignedEmployee =
     task.assignedTo && typeof task.assignedTo === "object"
       ? task.assignedTo
       : null;
 
+  const assignedGroup =
+    task.assignedGroup && typeof task.assignedGroup === "object"
+      ? task.assignedGroup
+      : null;
+
   return {
     ...task,
     id: task._id || task.id,
+
     assignedTo: assignedEmployee
       ? assignedEmployee._id || assignedEmployee.id
       : task.assignedTo || null,
-    assignedToName: assignedEmployee?.name || task.assignedToName || "",
-    assignedToEmployeeId:
-      assignedEmployee?.employeeId || task.assignedToEmployeeId || "",
-    correctionMessage: task.correctionMessage || "",
+
+    assignedToName: assignedEmployee?.name || "",
+    assignedToEmployeeId: assignedEmployee?.employeeId || "",
+
+    assignedGroup: assignedGroup
+      ? {
+          ...assignedGroup,
+          id: assignedGroup._id || assignedGroup.id,
+          members: assignedGroup.members || [],
+        }
+      : task.assignedGroup || null,
+
+    assignedGroupId: getId(task.assignedGroup),
+
     subtasks: (task.subtasks || []).map((subtask) => ({
       ...subtask,
       id: subtask.id || subtask._id || uid(),
@@ -74,30 +125,25 @@ const formatTask = (task) => {
   };
 };
 
+/* ---------- error helper ---------- */
+
 const apiMessage = (error, fallback) =>
   error.response?.data?.message ||
   (error.request
     ? "Cannot reach the server. Check that the backend is running."
     : fallback);
 
+/* ---------- skills helper ---------- */
+
 const parseSkills = (skills) =>
   Array.isArray(skills)
     ? skills
     : String(skills || "")
         .split(",")
-        .map((s) => s.trim())
+        .map((skill) => skill.trim())
         .filter(Boolean);
 
-const mergeTask = (previous, incoming) => {
-  const task = formatTask(incoming);
-  if (!task?.id) return previous;
-
-  const exists = previous.some((item) => item.id === task.id);
-
-  return exists
-    ? previous.map((item) => (item.id === task.id ? task : item))
-    : [task, ...previous];
-};
+/* ---------- provider ---------- */
 
 export function AppProvider({ children }) {
   const [allEmployees, setAllEmployees] = useState([]);
@@ -107,6 +153,16 @@ export function AppProvider({ children }) {
   const [allTasks, setAllTasks] = useState([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState("");
+
+  const [taskGroups, setTaskGroups] = useState([]);
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const [groupsError, setGroupsError] = useState("");
+
+  const [groupProjects, setGroupProjects] = useState([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState("");
+
+  const [projectEmployees, setProjectEmployees] = useState([]);
 
   const [allActivity, setAllActivity] = useState(() =>
     read(localStorage, ACT_KEY, [])
@@ -118,129 +174,43 @@ export function AppProvider({ children }) {
   });
 
   const [authLoading, setAuthLoading] = useState(true);
-  const [socket, setSocket] = useState(null);
+
+  /* ---------- activity storage ---------- */
 
   useEffect(() => {
     write(localStorage, ACT_KEY, allActivity);
   }, [allActivity]);
 
-  const rawMe = allEmployees.find((e) => e.id === session.meId) || null;
-
-  const role =
-    session.role === "manager" && rawMe?.accountRole === "manager"
-      ? "manager"
-      : session.role === "employee" &&
-          rawMe &&
-          rawMe.accountRole !== "manager"
-        ? "employee"
-        : null;
-
-  const me = rawMe;
-
-  /* =====================================================
-     LOAD EMPLOYEES
-  ===================================================== */
-
-  const loadEmployees = useCallback(async () => {
-    if (!session.meId || !session.role) {
-      setAllEmployees([]);
-      setEmployeesLoading(false);
-      return;
-    }
-
-    setEmployeesLoading(true);
-
-    try {
-      let employeeList = [];
-
-      if (session.role === "manager") {
-        const response = await api.get("/employees");
-        employeeList = response.data.employees || response.data;
-      } else {
-        const response = await api.get(`/employees/${session.meId}`);
-        employeeList = [response.data.employee || response.data];
-      }
-
-      setAllEmployees(
-        (Array.isArray(employeeList) ? employeeList : [])
-          .filter(Boolean)
-          .map(formatEmployee)
-      );
-
-      setEmployeesError("");
-    } catch (error) {
-      setEmployeesError(apiMessage(error, "Unable to load employees."));
-    } finally {
-      setEmployeesLoading(false);
-    }
-  }, [session.role, session.meId]);
-
-  /* =====================================================
-     LOAD TASKS (silent = refresh without loading flicker)
-  ===================================================== */
-
-  const loadTasks = useCallback(
-    async (silent = false) => {
-      if (!session.meId || !session.role) {
-        setAllTasks([]);
-        setTasksLoading(false);
-        return;
-      }
-
-      if (!silent) setTasksLoading(true);
-
-      try {
-        const response = await api.get("/tasks");
-
-        const taskList =
-          response.data.tasks ||
-          (Array.isArray(response.data) ? response.data : []);
-
-        setAllTasks(taskList.map(formatTask).filter(Boolean));
-        setTasksError("");
-      } catch (error) {
-        setTasksError(apiMessage(error, "Unable to load tasks."));
-      } finally {
-        if (!silent) setTasksLoading(false);
-      }
-    },
-    [session.role, session.meId]
-  );
-
-  /* =====================================================
-     AUTO REFRESH TASKS (fallback if a socket event is missed)
-  ===================================================== */
-
-  useEffect(() => {
-    if (authLoading || !session.meId || !session.role) return undefined;
-
-    const tick = () => {
-      if (!document.hidden) loadTasks(true);
-    };
-
-    const id = setInterval(tick, 5000);
-    document.addEventListener("visibilitychange", tick);
-
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [authLoading, session.meId, session.role, loadTasks]);
-
-  /* =====================================================
-     RESTORE LOGIN FROM HTTPONLY COOKIE
-  ===================================================== */
+  /* ---------- restore login from saved JWT token ---------- */
 
   useEffect(() => {
     let active = true;
 
     const checkSession = async () => {
+      const token = sessionStorage.getItem(TOKEN_KEY);
+
+      if (!token) {
+        if (!active) return;
+
+        setSession({
+          role: null,
+          meId: null,
+        });
+
+        setAuthLoading(false);
+        return;
+      }
+
       try {
         const response = await api.get("/employees/me");
 
-        const employeeData = response.data.employee || response.data;
+        const employeeData =
+          response.data.employee || response.data;
 
-        if (!employeeData || (!employeeData._id && !employeeData.id)) {
+        if (
+          !employeeData ||
+          !(employeeData._id || employeeData.id)
+        ) {
           throw new Error("Invalid employee session.");
         }
 
@@ -251,17 +221,35 @@ export function AppProvider({ children }) {
         setAllEmployees([employee]);
 
         setSession({
-          role: employee.accountRole === "manager" ? "manager" : "employee",
+          role:
+            employee.accountRole === "manager"
+              ? "manager"
+              : "employee",
           meId: employee.id,
         });
-      } catch {
+      } catch (error) {
         if (!active) return;
 
-        setSession({ role: null, meId: null });
+        sessionStorage.removeItem(TOKEN_KEY);
+
+        setSession({
+          role: null,
+          meId: null,
+        });
+
         setAllEmployees([]);
         setAllTasks([]);
+        setTaskGroups([]);
+        setGroupProjects([]);
+
+        console.error(
+          "Session verification failed:",
+          error.response?.data?.message || error.message
+        );
       } finally {
-        if (active) setAuthLoading(false);
+        if (active) {
+          setAuthLoading(false);
+        }
       }
     };
 
@@ -272,96 +260,345 @@ export function AppProvider({ children }) {
     };
   }, []);
 
-  /* =====================================================
-     LOAD DATA AFTER LOGIN
-  ===================================================== */
+  /* ---------- current logged-in user ---------- */
 
-  useEffect(() => {
-    if (authLoading) return;
+  const rawMe =
+    allEmployees.find(
+      (employee) => employee.id === session.meId
+    ) || null;
 
-    if (!session.meId || !session.role) {
-      setAllEmployees([]);
-      setAllTasks([]);
+  const role =
+    session.role === "manager" &&
+    rawMe?.accountRole === "manager"
+      ? "manager"
+      : session.role === "employee" &&
+          rawMe &&
+          rawMe.accountRole !== "manager"
+        ? "employee"
+        : null;
+
+  const me = rawMe;
+
+  /* ---------- load employees ---------- */
+
+  const loadEmployees = useCallback(async () => {
+    if (!session.meId || !session.role) return;
+
+    setEmployeesLoading(true);
+
+    try {
+      let employeeList = [];
+
+      if (session.role === "manager") {
+        const response = await api.get("/employees");
+
+        employeeList =
+          response.data.employees || response.data;
+      } else {
+        const response = await api.get(
+          `/employees/${session.meId}`
+        );
+
+        const employee =
+          response.data.employee || response.data;
+
+        employeeList = [employee];
+      }
+
+      setAllEmployees(
+        (Array.isArray(employeeList) ? employeeList : []).map(
+          formatEmployee
+        )
+      );
+
+      setEmployeesError("");
+    } catch (error) {
+      setEmployeesError(
+        apiMessage(error, "Unable to load employees.")
+      );
+    } finally {
       setEmployeesLoading(false);
+    }
+  }, [session.role, session.meId]);
+
+  /* ---------- load tasks ---------- */
+
+  const loadTasks = useCallback(async () => {
+    if (!session.meId || !session.role) return;
+
+    setTasksLoading(true);
+
+    try {
+      const response = await api.get("/tasks");
+
+      const taskList =
+        response.data.tasks ||
+        (Array.isArray(response.data) ? response.data : []);
+
+      setAllTasks(taskList.map(formatTask));
+      setTasksError("");
+    } catch (error) {
+      setTasksError(
+        apiMessage(error, "Unable to load tasks.")
+      );
+    } finally {
       setTasksLoading(false);
-      return;
+    }
+  }, [session.role, session.meId]);
+
+  /* ---------- load task groups ---------- */
+
+  const loadTaskGroups = useCallback(async () => {
+    if (!session.meId || !session.role) return;
+
+    setGroupsLoading(true);
+
+    try {
+      const response = await api.get("/task-groups");
+
+      const groups =
+        response.data.groups ||
+        (Array.isArray(response.data) ? response.data : []);
+
+      setTaskGroups(groups.map(formatGroup));
+      setGroupsError("");
+    } catch (error) {
+      setGroupsError(
+        apiMessage(error, "Unable to load task groups.")
+      );
+    } finally {
+      setGroupsLoading(false);
+    }
+  }, [session.role, session.meId]);
+
+  /* ---------- create task group ---------- */
+
+  const createTaskGroup = async (data) => {
+    if (role !== "manager") {
+      return {
+        success: false,
+        message: "Only the manager can create task groups.",
+      };
     }
 
-    loadEmployees();
-    loadTasks();
-  }, [authLoading, session.role, session.meId, loadEmployees, loadTasks]);
+    const name = String(data.name || "").trim();
 
-  /* =====================================================
-     SOCKET.IO: LIVE TASK UPDATES (no refresh needed)
-  ===================================================== */
+    const memberIds = [
+      ...new Set((data.memberIds || []).map(String)),
+    ];
+
+    if (!name) {
+      return {
+        success: false,
+        message: "Enter a group name.",
+      };
+    }
+
+    if (memberIds.length < 2) {
+      return {
+        success: false,
+        message: "Select at least two employees.",
+      };
+    }
+
+    try {
+      const response = await api.post("/task-groups", {
+        name,
+        memberIds,
+      });
+
+      const savedGroup = formatGroup(response.data.group);
+
+      setTaskGroups((previous) => [
+        savedGroup,
+        ...previous.filter(
+          (group) => group.id !== savedGroup.id
+        ),
+      ]);
+
+      return {
+        success: true,
+        group: savedGroup,
+        message: "Task group created successfully.",
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(
+          error,
+          "Unable to create task group."
+        ),
+      };
+    }
+  };
+
+  /* ---------- load group projects ---------- */
+
+  const loadGroupProjects = useCallback(async () => {
+    if (!session.meId || !session.role) return;
+
+    setProjectsLoading(true);
+
+    try {
+      const response = await api.get("/projects");
+
+      const projects =
+        response.data.projects ||
+        (Array.isArray(response.data) ? response.data : []);
+
+      setGroupProjects(
+        projects.filter((project) => project.type === "group")
+      );
+
+      setProjectsError("");
+    } catch (error) {
+      setProjectsError(
+        apiMessage(error, "Unable to load group projects.")
+      );
+    } finally {
+      setProjectsLoading(false);
+    }
+  }, [session.role, session.meId]);
+
+  /* ---------- load employees for project member selection ---------- */
+
+  const loadProjectEmployees = useCallback(async () => {
+    if (!session.meId || !session.role) return;
+
+    try {
+      if (session.role === "manager") {
+        const response = await api.get("/employees");
+
+        const list =
+          response.data.employees || response.data;
+
+        setProjectEmployees(
+          (Array.isArray(list) ? list : []).map(formatEmployee)
+        );
+      } else {
+        const response = await api.get("/projects/employees");
+
+        const list =
+          response.data.employees || response.data;
+
+        setProjectEmployees(
+          (Array.isArray(list) ? list : []).map(formatEmployee)
+        );
+      }
+    } catch (error) {
+      console.error(
+        "Unable to load project employees:",
+        error.response?.data?.message || error.message
+      );
+    }
+  }, [session.role, session.meId]);
+
+  /* ---------- create group project: manager only ---------- */
+
+  const createGroupProject = async (data) => {
+    if (role !== "manager") {
+      return {
+        success: false,
+        message: "Only the manager can create group projects.",
+      };
+    }
+
+    const name = String(data.name || "").trim();
+    const description = String(data.description || "").trim();
+    const taskGroupId = String(data.taskGroupId || "").trim();
+
+    if (!name) {
+      return {
+        success: false,
+        message: "Enter a project name.",
+      };
+    }
+
+    if (!taskGroupId) {
+      return {
+        success: false,
+        message: "Select an existing task group.",
+      };
+    }
+
+    const selectedGroup = taskGroups.find(
+      (group) => String(group.id) === taskGroupId
+    );
+
+    if (!selectedGroup) {
+      return {
+        success: false,
+        message: "The selected task group was not found.",
+      };
+    }
+
+    try {
+      const response = await api.post("/projects", {
+        name,
+        description,
+        type: "group",
+        taskGroupId,
+        dueDate: data.dueDate || null,
+      });
+
+      const savedProject =
+        response.data.project || response.data;
+
+      setGroupProjects((previous) => [
+        savedProject,
+        ...previous.filter(
+          (project) =>
+            String(project._id || project.id) !==
+            String(savedProject._id || savedProject.id)
+        ),
+      ]);
+
+      return {
+        success: true,
+        project: savedProject,
+        message: "Group project created successfully.",
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(
+          error,
+          "Unable to create group project."
+        ),
+      };
+    }
+  };
+
+  /* ---------- load data after authentication ---------- */
 
   useEffect(() => {
     if (authLoading || !session.meId || !session.role) {
-      setSocket(null);
       return;
     }
 
-    const connection = io(API_BASE, {
-      withCredentials: true,
-      transports: ["websocket", "polling"],
-    });
+    // Defer data loading until after the effect has completed.
+    // This avoids synchronous state updates inside the effect.
+    const timer = setTimeout(() => {
+      loadEmployees();
+      loadTasks();
+      loadTaskGroups();
+      loadGroupProjects();
+      loadProjectEmployees();
+    }, 0);
 
-    setSocket(connection);
+    return () => clearTimeout(timer);
+  }, [
+    authLoading,
+    session.role,
+    session.meId,
+    loadEmployees,
+    loadTasks,
+    loadTaskGroups,
+    loadGroupProjects,
+    loadProjectEmployees,
+  ]);
 
-    const upsert = (incoming) => {
-      const task = formatTask(incoming);
-      if (!task?.id) return;
-      setAllTasks((previous) => mergeTask(previous, task));
-    };
-
-    const handleDeleted = (payload) => {
-      const deletedId = String(payload?.id || payload?._id || "");
-      if (!deletedId) return;
-      setAllTasks((previous) =>
-        previous.filter((task) => task.id !== deletedId)
-      );
-    };
-
-    const handleTaken = (payload) => {
-      const taskId = String(payload?.id || "");
-      const assigneeId = String(payload?.assigneeId || "");
-
-      if (!taskId || String(session.meId) === assigneeId) return;
-
-      if (session.role === "employee") {
-        setAllTasks((previous) =>
-          previous.filter((task) => task.id !== taskId)
-        );
-      }
-    };
-
-    // safety net: every notification also refreshes tasks silently
-    const handleNotification = () => loadTasks(true);
-
-    connection.on("task:created", upsert);
-    connection.on("task:updated", upsert);
-    connection.on("task:deleted", handleDeleted);
-    connection.on("task:taken", handleTaken);
-    connection.on("notification:new", handleNotification);
-    connection.on("connect", () => loadTasks(true));
-    connection.on("connect_error", (error) => {
-      console.error("Socket connection failed:", error.message);
-    });
-
-    return () => {
-      connection.off("task:created", upsert);
-      connection.off("task:updated", upsert);
-      connection.off("task:deleted", handleDeleted);
-      connection.off("task:taken", handleTaken);
-      connection.off("notification:new", handleNotification);
-      connection.disconnect();
-      setSocket(null);
-    };
-  }, [authLoading, session.meId, session.role, loadTasks]);
-
-  /* =====================================================
-     ROLE-BASED DATA
-  ===================================================== */
+  /* ---------- role-based employee visibility ---------- */
 
   const employees =
     role === "manager"
@@ -370,35 +607,76 @@ export function AppProvider({ children }) {
         ? [me]
         : [];
 
+  /* ---------- role-based task visibility ---------- */
+
   const tasks =
     role === "manager"
       ? allTasks
       : role === "employee"
-        ? allTasks.filter(
-            (task) =>
-              getAssigneeId(task) === rawMe?.id ||
-              (!getAssigneeId(task) && task.status === "todo")
-          )
+        ? allTasks.filter((task) => {
+            const individuallyAssigned =
+              String(getAssigneeId(task)) === String(rawMe?.id);
+
+            const group = task.assignedGroup;
+
+            const assignedGroupId =
+              task.assignedGroupId || getId(group);
+
+            const matchingGroup = taskGroups.find(
+              (item) =>
+                String(item.id) === String(assignedGroupId)
+            );
+
+            const groupAssigned =
+              groupHasEmployee(group, rawMe?.id) ||
+              groupHasEmployee(matchingGroup, rawMe?.id);
+
+            return individuallyAssigned || groupAssigned;
+          })
         : [];
 
   const visibleTasks = tasks;
+
+  /* ---------- role-based project visibility ---------- */
+
+  const visibleGroupProjects =
+    role === "manager"
+      ? groupProjects
+      : role === "employee"
+        ? groupProjects.filter((project) =>
+            (project.members || []).some(
+              (member) =>
+                String(getId(member)) === String(rawMe?.id)
+            )
+          )
+        : [];
+
+  /* ---------- role-based activity visibility ---------- */
 
   const activity =
     role === "manager"
       ? allActivity
       : role === "employee"
-        ? allActivity.filter((item) => item.forId === rawMe?.id)
+        ? allActivity.filter(
+            (item) => item.forId === rawMe?.id
+          )
         : [];
 
-  const nameOf = (id) =>
-    allEmployees.find((employee) => employee.id === id)?.name ?? "Unassigned";
+  /* ---------- employee name ---------- */
 
-  const log = (text, forId = null) => {
+  const nameOf = (id) =>
+    allEmployees.find(
+      (employee) => employee.id === id
+    )?.name ?? "Unassigned";
+
+  /* ---------- activity log ---------- */
+
+  const log = (message, forId = null) => {
     setAllActivity((previous) =>
       [
         {
           id: uid(),
-          text,
+          text: message,
           time: new Date().toISOString(),
           forId,
         },
@@ -407,15 +685,16 @@ export function AppProvider({ children }) {
     );
   };
 
-  /* =====================================================
-     MANAGER LOGIN
-  ===================================================== */
+  /* ---------- manager login ---------- */
 
   const loginManager = async (password) => {
     const pw = String(password || "");
 
     if (!pw) {
-      return { success: false, message: "Enter your Manager password." };
+      return {
+        success: false,
+        message: "Enter your Manager password.",
+      };
     }
 
     try {
@@ -425,6 +704,7 @@ export function AppProvider({ children }) {
       });
 
       const employeeData = response.data.employee;
+      const token = response.data.token;
 
       if (!employeeData) {
         return {
@@ -433,10 +713,17 @@ export function AppProvider({ children }) {
         };
       }
 
+      if (!token) {
+        return {
+          success: false,
+          message: "Backend did not return an authentication token.",
+        };
+      }
+
       const manager = formatEmployee(employeeData);
 
       if (manager.accountRole !== "manager") {
-        await api.post("/employees/logout");
+        sessionStorage.removeItem(TOKEN_KEY);
 
         return {
           success: false,
@@ -444,28 +731,50 @@ export function AppProvider({ children }) {
         };
       }
 
+      sessionStorage.setItem(TOKEN_KEY, token);
+
       setAllEmployees((previous) =>
-        previous.some((employee) => employee.id === manager.id)
+        previous.some(
+          (employee) => employee.id === manager.id
+        )
           ? previous.map((employee) =>
               employee.id === manager.id ? manager : employee
             )
           : [...previous, manager]
       );
 
-      setSession({ role: "manager", meId: manager.id });
+      setSession({
+        role: "manager",
+        meId: manager.id,
+      });
 
-      return { success: true };
+      return {
+        success: true,
+      };
     } catch (error) {
+      sessionStorage.removeItem(TOKEN_KEY);
+
+      setSession({
+        role: null,
+        meId: null,
+      });
+
+      setAllEmployees([]);
+      setAllTasks([]);
+      setTaskGroups([]);
+      setGroupProjects([]);
+
       return {
         success: false,
-        message: apiMessage(error, "Manager login failed. Check your password."),
+        message: apiMessage(
+          error,
+          "Manager login failed. Check your password."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     EMPLOYEE LOGIN
-  ===================================================== */
+  /* ---------- employee login ---------- */
 
   const loginEmployee = async (employeeId, password) => {
     const id = String(employeeId || "").trim();
@@ -485,6 +794,7 @@ export function AppProvider({ children }) {
       });
 
       const employeeData = response.data.employee;
+      const token = response.data.token;
 
       if (!employeeData) {
         return {
@@ -493,10 +803,17 @@ export function AppProvider({ children }) {
         };
       }
 
+      if (!token) {
+        return {
+          success: false,
+          message: "Backend did not return an authentication token.",
+        };
+      }
+
       const employee = formatEmployee(employeeData);
 
       if (employee.accountRole === "manager") {
-        await api.post("/employees/logout");
+        sessionStorage.removeItem(TOKEN_KEY);
 
         return {
           success: false,
@@ -504,74 +821,50 @@ export function AppProvider({ children }) {
         };
       }
 
+      sessionStorage.setItem(TOKEN_KEY, token);
+
       setAllEmployees((previous) =>
-        previous.some((item) => item.id === employee.id)
-          ? previous.map((item) => (item.id === employee.id ? employee : item))
+        previous.some(
+          (item) => item.id === employee.id
+        )
+          ? previous.map((item) =>
+              item.id === employee.id ? employee : item
+            )
           : [...previous, employee]
       );
 
-      setSession({ role: "employee", meId: employee.id });
-
-      return { success: true };
-    } catch (error) {
-      return {
-        success: false,
-        message: apiMessage(error, "Invalid Employee ID or password."),
-      };
-    }
-  };
-  /* =====================================================
-     UNIFIED LOGIN (manager or employee, decided by account)
-  ===================================================== */
-
-  const login = async (employeeId, password) => {
-    const id = String(employeeId || "").trim();
-    const pw = String(password || "");
-
-    if (!id || !pw) {
-      return {
-        success: false,
-        message: "Enter your Employee ID and password.",
-      };
-    }
-
-    try {
-      const response = await api.post("/employees/login", {
-        employeeId: id,
-        password: pw,
+      setSession({
+        role: "employee",
+        meId: employee.id,
       });
 
-      const employeeData = response.data.employee;
-
-      if (!employeeData) {
-        return {
-          success: false,
-          message: "Backend did not return employee details.",
-        };
-      }
-
-      const user = formatEmployee(employeeData);
-      const userRole = user.accountRole === "manager" ? "manager" : "employee";
-
-      setAllEmployees((previous) =>
-        previous.some((item) => item.id === user.id)
-          ? previous.map((item) => (item.id === user.id ? user : item))
-          : [...previous, user]
-      );
-
-      setSession({ role: userRole, meId: user.id });
-
-      return { success: true, role: userRole };
+      return {
+        success: true,
+      };
     } catch (error) {
+      sessionStorage.removeItem(TOKEN_KEY);
+
+      setSession({
+        role: null,
+        meId: null,
+      });
+
+      setAllEmployees([]);
+      setAllTasks([]);
+      setTaskGroups([]);
+      setGroupProjects([]);
+
       return {
         success: false,
-        message: apiMessage(error, "Invalid Employee ID or password."),
+        message: apiMessage(
+          error,
+          "Invalid Employee ID or password."
+        ),
       };
     }
   };
-  /* =====================================================
-     LOGOUT
-  ===================================================== */
+
+  /* ---------- logout ---------- */
 
   const logout = async () => {
     try {
@@ -579,20 +872,35 @@ export function AppProvider({ children }) {
     } catch (error) {
       console.error("Logout request failed:", error);
     } finally {
-      setSession({ role: null, meId: null });
+      sessionStorage.removeItem(TOKEN_KEY);
+
+      setSession({
+        role: null,
+        meId: null,
+      });
+
       setAllEmployees([]);
       setAllTasks([]);
+      setTaskGroups([]);
+      setGroupProjects([]);
+      setProjectEmployees([]);
       setAllActivity([]);
+
+      setEmployeesError("");
+      setTasksError("");
+      setGroupsError("");
+      setProjectsError("");
     }
   };
 
-  /* =====================================================
-     ADD EMPLOYEE
-  ===================================================== */
+  /* ---------- manager: add employee ---------- */
 
   const addEmployee = async (data) => {
     if (role !== "manager") {
-      return { success: false, message: "Only the manager can add employees." };
+      return {
+        success: false,
+        message: "Only the manager can add employees.",
+      };
     }
 
     const name = String(data.name || "").trim();
@@ -601,7 +909,10 @@ export function AppProvider({ children }) {
     const designation = String(data.role || "").trim();
 
     if (!name || !employeeId || !designation || !password) {
-      return { success: false, message: "Fill in all required fields." };
+      return {
+        success: false,
+        message: "Fill in all required fields.",
+      };
     }
 
     if (password.length < 6) {
@@ -620,13 +931,25 @@ export function AppProvider({ children }) {
         password,
       });
 
-      const saved = formatEmployee(response.data.employee || response.data);
+      const saved = formatEmployee(
+        response.data.employee || response.data
+      );
 
-      setAllEmployees((previous) => [...previous, saved]);
+      setAllEmployees((previous) => [
+        ...previous,
+        saved,
+      ]);
+
+      setProjectEmployees((previous) => [
+        ...previous,
+        saved,
+      ]);
 
       log(`${name} joined the team as ${designation}`);
 
-      return { success: true, employee: saved };
+      return {
+        success: true,
+      };
     } catch (error) {
       return {
         success: false,
@@ -635,9 +958,7 @@ export function AppProvider({ children }) {
     }
   };
 
-  /* =====================================================
-     UPDATE EMPLOYEE
-  ===================================================== */
+  /* ---------- manager: update employee ---------- */
 
   const updateEmployee = async (id, data) => {
     if (role !== "manager") {
@@ -664,7 +985,10 @@ export function AppProvider({ children }) {
       );
 
       if (!existingEmployee) {
-        return { success: false, message: "Employee not found." };
+        return {
+          success: false,
+          message: "Employee not found.",
+        };
       }
 
       const updatedData = {
@@ -674,13 +998,25 @@ export function AppProvider({ children }) {
         skills: parseSkills(data.skills),
       };
 
-      const response = await api.put(`/employees/${id}`, updatedData);
+      const response = await api.put(
+        `/employees/${id}`,
+        updatedData
+      );
 
       const updatedEmployee = formatEmployee(
-        response.data.employee || { ...existingEmployee, ...updatedData }
+        response.data.employee || {
+          ...existingEmployee,
+          ...updatedData,
+        }
       );
 
       setAllEmployees((previous) =>
+        previous.map((employee) =>
+          employee.id === id ? updatedEmployee : employee
+        )
+      );
+
+      setProjectEmployees((previous) =>
         previous.map((employee) =>
           employee.id === id ? updatedEmployee : employee
         )
@@ -696,14 +1032,15 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(error, "Unable to update employee details."),
+        message: apiMessage(
+          error,
+          "Unable to update employee details."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     CHANGE EMPLOYEE PASSWORD
-  ===================================================== */
+  /* ---------- manager: change password ---------- */
 
   const changePassword = async (id, newPassword) => {
     if (role !== "manager") {
@@ -721,22 +1058,27 @@ export function AppProvider({ children }) {
     }
 
     try {
-      await api.put(`/employees/${id}`, { password: newPassword });
+      await api.put(`/employees/${id}`, {
+        password: newPassword,
+      });
 
       log(`Password updated for ${nameOf(id)}`);
 
-      return { success: true };
+      return {
+        success: true,
+      };
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(error, "Unable to update password."),
+        message: apiMessage(
+          error,
+          "Unable to update password."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     DELETE EMPLOYEE
-  ===================================================== */
+  /* ---------- manager: delete employee ---------- */
 
   const deleteEmployee = async (id) => {
     if (role !== "manager") {
@@ -746,47 +1088,72 @@ export function AppProvider({ children }) {
       };
     }
 
-    const employee = allEmployees.find((item) => item.id === id);
+    const employee = allEmployees.find(
+      (item) => item.id === id
+    );
 
     try {
       await api.delete(`/employees/${id}`);
 
-      setAllEmployees((previous) => previous.filter((item) => item.id !== id));
+      setAllEmployees((previous) =>
+        previous.filter((item) => item.id !== id)
+      );
+
+      setProjectEmployees((previous) =>
+        previous.filter((item) => item.id !== id)
+      );
 
       await loadTasks();
+      await loadTaskGroups();
+      await loadGroupProjects();
 
       if (employee) {
         log(`${employee.name} was removed from the team`);
       }
 
-      return { success: true };
+      return {
+        success: true,
+      };
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(error, "Unable to delete employee."),
+        message: apiMessage(
+          error,
+          "Unable to delete employee."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     PROFILE IMAGE UPLOAD
-  ===================================================== */
+  /* ---------- profile picture upload ---------- */
 
   const uploadProfileImage = async (employeeId, file) => {
     if (!employeeId) {
-      return { success: false, message: "Employee ID is missing." };
+      return {
+        success: false,
+        message: "Employee ID is missing.",
+      };
     }
 
     if (!file) {
-      return { success: false, message: "Please select an image." };
+      return {
+        success: false,
+        message: "Please select an image.",
+      };
     }
 
     if (!file.type.startsWith("image/")) {
-      return { success: false, message: "Please select a valid image." };
+      return {
+        success: false,
+        message: "Please select a valid image.",
+      };
     }
 
     if (file.size > MAX_FILE_SIZE) {
-      return { success: false, message: "Image size must be less than 10 MB." };
+      return {
+        success: false,
+        message: "Image size must be less than 10 MB.",
+      };
     }
 
     if (
@@ -810,7 +1177,8 @@ export function AppProvider({ children }) {
       );
 
       const profileImage =
-        response.data.profileImage || response.data.employee?.profileImage;
+        response.data.profileImage ||
+        response.data.employee?.profileImage;
 
       if (!profileImage?.url) {
         return {
@@ -835,14 +1203,15 @@ export function AppProvider({ children }) {
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(error, "Profile image upload failed."),
+        message: apiMessage(
+          error,
+          "Profile image upload failed."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     UPLOAD EMPLOYEE REPORT
-  ===================================================== */
+  /* ---------- manager: upload employee report ---------- */
 
   const uploadEmployeeReport = async (employeeId, file) => {
     if (role !== "manager") {
@@ -853,11 +1222,17 @@ export function AppProvider({ children }) {
     }
 
     if (!file) {
-      return { success: false, message: "Please select a file." };
+      return {
+        success: false,
+        message: "Please select a file.",
+      };
     }
 
     if (file.size > MAX_FILE_SIZE) {
-      return { success: false, message: "File size must be less than 10 MB." };
+      return {
+        success: false,
+        message: "File size must be less than 10 MB.",
+      };
     }
 
     const formData = new FormData();
@@ -874,22 +1249,28 @@ export function AppProvider({ children }) {
       );
 
       log(
-        `Report "${file.name}" uploaded for ${target?.name ?? employeeId}`,
+        `Report "${file.name}" uploaded for ${
+          target?.name ?? employeeId
+        }`,
         target?.id ?? null
       );
 
-      return { success: true, file: response.data.file };
+      return {
+        success: true,
+        file: response.data.file,
+      };
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(error, "Report upload failed."),
+        message: apiMessage(
+          error,
+          "Report upload failed."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     GET EMPLOYEE REPORTS
-  ===================================================== */
+  /* ---------- get employee reports ---------- */
 
   const getEmployeeReports = async (employeeId) => {
     if (
@@ -912,19 +1293,23 @@ export function AppProvider({ children }) {
         `/files/employee/${encodeURIComponent(employeeId)}`
       );
 
-      return { success: true, files: response.data.files || [] };
+      return {
+        success: true,
+        files: response.data.files || [],
+      };
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(error, "Unable to load reports."),
+        message: apiMessage(
+          error,
+          "Unable to load reports."
+        ),
         files: [],
       };
     }
   };
 
-  /* =====================================================
-     DELETE REPORT
-  ===================================================== */
+  /* ---------- manager: delete report ---------- */
 
   const deleteReport = async (fileId) => {
     if (role !== "manager") {
@@ -936,23 +1321,29 @@ export function AppProvider({ children }) {
 
     try {
       await api.delete(`/files/${fileId}`);
-      return { success: true };
+
+      return {
+        success: true,
+      };
     } catch (error) {
       return {
         success: false,
-        message: apiMessage(error, "Unable to delete report."),
+        message: apiMessage(
+          error,
+          "Unable to delete report."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     CREATE TASK
-     Manager can assign to an employee or leave it open.
-  ===================================================== */
+  /* ---------- manager: create task ---------- */
 
   const addTask = async (data) => {
     if (role !== "manager") {
-      return { success: false, message: "Only the manager can create tasks." };
+      return {
+        success: false,
+        message: "Only the manager can create tasks.",
+      };
     }
 
     const title = String(data.title || "").trim();
@@ -964,72 +1355,166 @@ export function AppProvider({ children }) {
       };
     }
 
-    const assigneeId = data.assignedTo || null;
-    const assignee = assigneeId
-      ? allEmployees.find((employee) => employee.id === assigneeId)
+    const assignedGroupId = data.assignedGroup || null;
+
+    const selectedGroup = assignedGroupId
+      ? taskGroups.find(
+          (group) => String(group.id) === String(assignedGroupId)
+        )
       : null;
 
-    if (assigneeId && !assignee) {
-      return { success: false, message: "Selected employee was not found." };
+    const assignee = data.assignedTo
+      ? allEmployees.find(
+          (employee) => employee.id === data.assignedTo
+        )
+      : null;
+
+    if (assignedGroupId && !selectedGroup) {
+      return {
+        success: false,
+        message: "Select a valid task group.",
+      };
     }
 
+    if (!assignedGroupId && !assignee) {
+      return {
+        success: false,
+        message: "Select an employee or task group.",
+      };
+    }
+
+    const temporaryId = `temp-${uid()}`;
+
+    const optimisticTask = {
+      id: temporaryId,
+      title,
+      description: data.description || "",
+      assignedTo: assignee?.id || null,
+      assignedToName: assignee?.name || "",
+      assignedToEmployeeId: assignee?.employeeId || "",
+      assignedGroup: selectedGroup || null,
+      assignedGroupId: selectedGroup?.id || null,
+      priority: data.priority || "Medium",
+      status: "todo",
+      dueDate: data.dueDate || "",
+      tags: data.tags || [],
+      subtasks: (data.subtasks || []).map((subtask) => ({
+        ...subtask,
+        id: subtask.id || uid(),
+      })),
+      createdAt: new Date().toISOString(),
+      _optimistic: true,
+    };
+
+    setAllTasks((previous) => [
+      optimisticTask,
+      ...previous,
+    ]);
+
     try {
-      const response = await api.post("/tasks", {
+      const payload = {
         title,
         description: data.description || "",
-        assignedTo: assignee?.id || null,
         priority: data.priority || "Medium",
+        status: "todo",
         dueDate: data.dueDate || "",
         tags: data.tags || [],
         subtasks: data.subtasks || [],
-      });
+      };
 
-      const savedTask = formatTask(response.data.task || response.data);
+      if (assignedGroupId) {
+        payload.assignedGroup = assignedGroupId;
+      } else {
+        payload.assignedTo = assignee.id;
+      }
 
-      // socket event may already have added it; mergeTask never duplicates
-      setAllTasks((previous) => mergeTask(previous, savedTask));
+      const response = await api.post("/tasks", payload);
 
-      log(
-        assignee
-          ? `New task "${title}" assigned to ${assignee.name}`
-          : `New open task "${title}" created`,
-        assignee?.id || null
+      const savedTask = formatTask(
+        response.data.task || response.data
       );
 
-      return { success: true, task: savedTask };
+      setAllTasks((previous) =>
+        previous.map((task) =>
+          task.id === temporaryId ? savedTask : task
+        )
+      );
+
+      if (selectedGroup) {
+        selectedGroup.members.forEach((member) => {
+          const memberId = getId(member);
+
+          log(
+            `New group task "${title}" assigned to ${selectedGroup.name}`,
+            memberId
+          );
+        });
+      } else {
+        log(
+          `New task "${title}" assigned to ${assignee.name}`,
+          assignee.id
+        );
+      }
+
+      return {
+        success: true,
+        task: savedTask,
+      };
     } catch (error) {
+      setAllTasks((previous) =>
+        previous.filter((task) => task.id !== temporaryId)
+      );
+
       return {
         success: false,
-        message: apiMessage(error, "Unable to create task."),
+        message: apiMessage(
+          error,
+          "Unable to create task."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     DELETE TASK
-  ===================================================== */
+  /* ---------- manager: delete task ---------- */
 
   const deleteTask = async (taskId) => {
     if (role !== "manager") {
-      return { success: false, message: "Only the manager can delete tasks." };
+      return {
+        success: false,
+        message: "Only the manager can delete tasks.",
+      };
     }
 
-    const task = allTasks.find((item) => item.id === taskId);
+    const task = allTasks.find(
+      (item) => item.id === taskId
+    );
 
     if (!task) {
-      return { success: false, message: "Task not found." };
+      return {
+        success: false,
+        message: "Task not found.",
+      };
     }
 
-    const originalIndex = allTasks.findIndex((item) => item.id === taskId);
+    const originalIndex = allTasks.findIndex(
+      (item) => item.id === taskId
+    );
 
-    setAllTasks((previous) => previous.filter((item) => item.id !== taskId));
+    setAllTasks((previous) =>
+      previous.filter((item) => item.id !== taskId)
+    );
 
     try {
       await api.delete(`/tasks/${taskId}`);
 
-      log(`Task "${task.title}" was deleted`, getAssigneeId(task));
+      log(
+        `Task "${task.title}" was deleted`,
+        getAssigneeId(task)
+      );
 
-      return { success: true };
+      return {
+        success: true,
+      };
     } catch (error) {
       setAllTasks((previous) => {
         if (previous.some((item) => item.id === taskId)) {
@@ -1037,82 +1522,120 @@ export function AppProvider({ children }) {
         }
 
         const restored = [...previous];
-        restored.splice(Math.min(originalIndex, restored.length), 0, task);
+
+        restored.splice(
+          Math.min(originalIndex, restored.length),
+          0,
+          task
+        );
 
         return restored;
       });
 
       return {
         success: false,
-        message: apiMessage(error, "Unable to delete task."),
+        message: apiMessage(
+          error,
+          "Unable to delete task."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     TASK PERMISSIONS
-  ===================================================== */
+  /* ---------- task permissions ---------- */
 
-  const canTouch = (task) =>
-    role === "manager" ||
-    (role === "employee" && getAssigneeId(task) === rawMe?.id);
+  const canTouch = (task) => {
+    if (role === "manager") return true;
+
+    if (role !== "employee" || !rawMe) return false;
+
+    const individuallyAssigned =
+      String(getAssigneeId(task)) === String(rawMe.id);
+
+    const assignedGroupId =
+      task.assignedGroupId || getId(task.assignedGroup);
+
+    const matchingGroup = taskGroups.find(
+      (group) =>
+        String(group.id) === String(assignedGroupId)
+    );
+
+    const groupAssigned =
+      groupHasEmployee(task.assignedGroup, rawMe.id) ||
+      groupHasEmployee(matchingGroup, rawMe.id);
+
+    return individuallyAssigned || groupAssigned;
+  };
 
   const canEdit = canTouch;
 
-  /* =====================================================
-     MOVE TASK
-     Employee can only start a To-Do task.
-     Manager can move between To-Do and In Progress.
-  ===================================================== */
+  /* ---------- update task status ---------- */
 
   const moveTask = async (taskId, status) => {
-    if (!["todo", "inprogress"].includes(status)) {
+    if (!STATUS_LABEL[status]) {
       return {
         success: false,
-        message: "Use the submission and approval workflow for completion.",
+        message: "Invalid task status.",
       };
     }
 
-    const task = allTasks.find((item) => item.id === taskId);
+    const task = allTasks.find(
+      (item) => item.id === taskId
+    );
 
     if (!task || !canTouch(task)) {
-      return { success: false, message: "You cannot update this task." };
+      return {
+        success: false,
+        message: "You cannot update this task.",
+      };
     }
 
     if (task.status === status) {
-      return { success: true };
-    }
-
-    if (
-      role === "employee" &&
-      !(task.status === "todo" && status === "inprogress")
-    ) {
-      return { success: false, message: "You can only start a To-Do task." };
+      return {
+        success: true,
+      };
     }
 
     const previousStatus = task.status;
 
     setAllTasks((previous) =>
-      previous.map((item) => (item.id === taskId ? { ...item, status } : item))
+      previous.map((item) =>
+        item.id === taskId
+          ? { ...item, status }
+          : item
+      )
     );
 
     try {
-      const response = await api.patch(`/tasks/${taskId}/status`, { status });
+      const response = await api.put(
+        `/tasks/${taskId}`,
+        { status }
+      );
 
-      const updatedTask = formatTask(response.data.task || response.data);
+      const updatedTask = formatTask(
+        response.data.task || response.data
+      );
 
       setAllTasks((previous) =>
-        previous.map((item) => (item.id === taskId ? updatedTask : item))
+        previous.map((item) =>
+          item.id === taskId ? updatedTask : item
+        )
       );
+
+      const who =
+        task.assignedGroup?.name ||
+        nameOf(getAssigneeId(task));
 
       log(
-        `${nameOf(getAssigneeId(task))} moved "${task.title}" to ${
-          STATUS_LABEL[status] || status
-        }`,
-        getAssigneeId(task)
+        status === "done"
+          ? `${who} completed "${task.title}"`
+          : `${who} moved "${task.title}" to ${STATUS_LABEL[status]}`,
+        rawMe?.id || getAssigneeId(task)
       );
 
-      return { success: true, task: updatedTask };
+      return {
+        success: true,
+      };
     } catch (error) {
       setAllTasks((previous) =>
         previous.map((item) =>
@@ -1124,237 +1647,88 @@ export function AppProvider({ children }) {
 
       return {
         success: false,
-        message: apiMessage(error, "Unable to update task status."),
+        message: apiMessage(
+          error,
+          "Unable to update task status."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     CLAIM OPEN TASK
-  ===================================================== */
-
-  const claimTask = async (taskId) => {
-    if (role !== "employee") {
-      return {
-        success: false,
-        message: "Only employees can claim open tasks.",
-      };
-    }
-
-    const task = allTasks.find((item) => item.id === taskId);
-
-    if (!task || task.assignedTo || task.status !== "todo") {
-      return { success: false, message: "This task is no longer available." };
-    }
-
-    try {
-      const response = await api.patch(`/tasks/${taskId}/claim`);
-
-      const claimedTask = formatTask(response.data.task || response.data);
-
-      setAllTasks((previous) =>
-        previous.map((item) => (item.id === taskId ? claimedTask : item))
-      );
-
-      log(`You claimed "${task.title}"`);
-
-      return {
-        success: true,
-        task: claimedTask,
-        message: "Task claimed successfully.",
-      };
-    } catch (error) {
-      await loadTasks(true);
-
-      return {
-        success: false,
-        message: apiMessage(error, "Unable to claim this task."),
-      };
-    }
-  };
-
-  /* =====================================================
-     EMPLOYEE SUBMITS WORK FOR APPROVAL
-  ===================================================== */
-
-  const submitTask = async (taskId) => {
-    if (role !== "employee") {
-      return {
-        success: false,
-        message: "Only employees can submit their work.",
-      };
-    }
-
-    const task = allTasks.find((item) => item.id === taskId);
-
-    if (!task || getAssigneeId(task) !== rawMe?.id) {
-      return {
-        success: false,
-        message: "You can only submit your own assigned task.",
-      };
-    }
-
-    if (!["inprogress", "revision_requested"].includes(task.status)) {
-      return {
-        success: false,
-        message: "This task cannot be submitted in its current status.",
-      };
-    }
-
-    try {
-      const response = await api.patch(`/tasks/${taskId}/submit`);
-
-      const updatedTask = formatTask(response.data.task || response.data);
-
-      setAllTasks((previous) =>
-        previous.map((item) => (item.id === taskId ? updatedTask : item))
-      );
-
-      log(`You submitted "${task.title}" for approval`);
-
-      return {
-        success: true,
-        task: updatedTask,
-        message: "Submitted for manager approval.",
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: apiMessage(error, "Unable to submit task."),
-      };
-    }
-  };
-
-  /* =====================================================
-     MANAGER APPROVES TASK
-  ===================================================== */
-
-  const approveTask = async (taskId) => {
-    if (role !== "manager") {
-      return { success: false, message: "Only the manager can approve tasks." };
-    }
-
-    try {
-      const response = await api.patch(`/tasks/${taskId}/approve`);
-
-      const updatedTask = formatTask(response.data.task || response.data);
-
-      setAllTasks((previous) =>
-        previous.map((item) => (item.id === taskId ? updatedTask : item))
-      );
-
-      log(`Task "${updatedTask.title}" was approved`);
-
-      return {
-        success: true,
-        task: updatedTask,
-        message: "Task approved successfully.",
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: apiMessage(error, "Unable to approve task."),
-      };
-    }
-  };
-
-  /* =====================================================
-     MANAGER REQUESTS CORRECTION
-  ===================================================== */
-
-  const requestCorrection = async (taskId, message) => {
-    if (role !== "manager") {
-      return {
-        success: false,
-        message: "Only the manager can request corrections.",
-      };
-    }
-
-    const correctionMessage = String(message || "").trim();
-
-    if (!correctionMessage) {
-      return { success: false, message: "Enter the correction instructions." };
-    }
-
-    try {
-      const response = await api.patch(`/tasks/${taskId}/revision`, {
-        message: correctionMessage,
-      });
-
-      const updatedTask = formatTask(response.data.task || response.data);
-
-      setAllTasks((previous) =>
-        previous.map((item) => (item.id === taskId ? updatedTask : item))
-      );
-
-      log(
-        `Correction requested for "${updatedTask.title}"`,
-        getAssigneeId(updatedTask)
-      );
-
-      return {
-        success: true,
-        task: updatedTask,
-        message: "Correction request sent.",
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: apiMessage(error, "Unable to request correction."),
-      };
-    }
-  };
-
-  /* =====================================================
-     TOGGLE SUBTASK
-  ===================================================== */
+  /* ---------- toggle subtask ---------- */
 
   const toggleSubtask = async (taskId, subId) => {
-    const task = allTasks.find((item) => item.id === taskId);
+    const task = allTasks.find(
+      (item) => item.id === taskId
+    );
 
     if (!task || !canTouch(task)) {
-      return { success: false, message: "You cannot update this task." };
+      return {
+        success: false,
+        message: "You cannot update this task.",
+      };
     }
 
     const previousSubtasks = task.subtasks || [];
 
     const updatedSubtasks = previousSubtasks.map((subtask) =>
-      subtask.id === subId ? { ...subtask, done: !subtask.done } : subtask
+      subtask.id === subId
+        ? { ...subtask, done: !subtask.done }
+        : subtask
     );
 
     setAllTasks((previous) =>
       previous.map((item) =>
-        item.id === taskId ? { ...item, subtasks: updatedSubtasks } : item
+        item.id === taskId
+          ? { ...item, subtasks: updatedSubtasks }
+          : item
       )
     );
 
     try {
-      const response = await api.patch(`/tasks/${taskId}/subtasks/${subId}`);
-
-      const updatedTask = formatTask(response.data.task || response.data);
-
-      setAllTasks((previous) =>
-        previous.map((item) => (item.id === taskId ? updatedTask : item))
+      const response = await api.put(
+        `/tasks/${taskId}`,
+        { subtasks: updatedSubtasks }
       );
 
-      return { success: true, task: updatedTask };
+      const updatedTask = formatTask(
+        response.data.task || response.data
+      );
+
+      setAllTasks((previous) =>
+        previous.map((item) =>
+          item.id === taskId ? updatedTask : item
+        )
+      );
+
+      return {
+        success: true,
+      };
     } catch (error) {
       setAllTasks((previous) =>
         previous.map((item) =>
-          item.id === taskId ? { ...item, subtasks: previousSubtasks } : item
+          item.id === taskId &&
+          JSON.stringify(item.subtasks) ===
+            JSON.stringify(updatedSubtasks)
+            ? {
+                ...item,
+                subtasks: previousSubtasks,
+              }
+            : item
         )
       );
 
       return {
         success: false,
-        message: apiMessage(error, "Unable to update subtask."),
+        message: apiMessage(
+          error,
+          "Unable to update subtask."
+        ),
       };
     }
   };
 
-  /* =====================================================
-     PROVIDER
-  ===================================================== */
+  /* ---------- provider values ---------- */
 
   return (
     <Ctx.Provider
@@ -1365,7 +1739,6 @@ export function AppProvider({ children }) {
         tasks,
         visibleTasks,
         activity,
-        socket,
 
         authLoading,
         employeesLoading,
@@ -1376,9 +1749,25 @@ export function AppProvider({ children }) {
         reloadEmployees: loadEmployees,
         reloadTasks: loadTasks,
 
+        // Task Groups
+        taskGroups,
+        groupsLoading,
+        groupsError,
+        createTaskGroup,
+        reloadTaskGroups: loadTaskGroups,
+
+        // Group Projects
+        groupProjects: visibleGroupProjects,
+        allGroupProjects: groupProjects,
+        projectsLoading,
+        projectsError,
+        projectEmployees,
+        createGroupProject,
+        reloadGroupProjects: loadGroupProjects,
+        reloadProjectEmployees: loadProjectEmployees,
+
         loginManager,
         loginEmployee,
-        login,
         logout,
 
         addEmployee,
@@ -1395,11 +1784,6 @@ export function AppProvider({ children }) {
         deleteTask,
         moveTask,
         toggleSubtask,
-        claimTask,
-        submitTask,
-        approveTask,
-        requestCorrection,
-
         canEdit,
       }}
     >
@@ -1408,11 +1792,15 @@ export function AppProvider({ children }) {
   );
 }
 
+/* ---------- useApp hook ---------- */
+
 export function useApp() {
   const ctx = useContext(Ctx);
 
   if (!ctx) {
-    throw new Error("useApp must be used inside AppProvider");
+    throw new Error(
+      "useApp must be used inside AppProvider"
+    );
   }
 
   return ctx;

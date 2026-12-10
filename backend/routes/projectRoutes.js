@@ -7,17 +7,17 @@ const projectController = require("../controller/projectController");
 
 router.use(protect);
 
-// Employee directory for selecting project members
+// Employee directory
 router.get("/employees", projectController.getProjectEmployees);
 
 // Project listing and details
 router.get("/", projectController.getProjects);
 router.get("/:id", projectController.getProjectById);
 
-// Managers and employees can create projects
-router.post("/", projectController.createProject);
+// ONLY MANAGERS can create projects
+router.post("/", managerOnly, projectController.createProject);
 
-// Permissions are checked inside the controller
+// Permissions checked inside the controller
 router.put("/:id", projectController.updateProject);
 router.delete("/:id", projectController.deleteProject);
 

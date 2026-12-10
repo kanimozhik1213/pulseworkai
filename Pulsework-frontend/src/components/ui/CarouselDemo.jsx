@@ -1,6 +1,4 @@
 
-import * as React from "react";
-
 import todo_list_neon from "./todo_list_neon.png";
 import staircase_neon from "./staircase_neon.png";
 import pencil_checklist_neon from "./pencil_checklist_neon.png";
@@ -20,7 +18,6 @@ const statuses = [
     id: "todo",
     title: "To-Do",
     image: todo_list_neon,
-   
   },
   {
     id: "inprogress",
@@ -47,8 +44,6 @@ export function CarouselDemo({ onNavigate }) {
         <h2 className="serif text-3xl font-semibold">
           My Tasks
         </h2>
-
-      
       </div>
 
       <Carousel className="mx-auto w-full max-w-5xl">
@@ -62,8 +57,6 @@ export function CarouselDemo({ onNavigate }) {
                 <Card className="overflow-hidden border border-[#a8386a]/40 bg-gradient-to-br from-[#6a1238] via-[#32121f] to-[#1a0b16] text-[#f7e6ee] shadow-lg">
                   <CardContent className="p-0">
                     <div className="grid min-h-[250px] grid-cols-1 items-center md:min-h-[280px] md:grid-cols-2">
-
-                      {/* LEFT DIV - IMAGE */}
                       <div className="flex h-full items-center justify-center py-3 pl-3 pr-3">
                         <img
                           src={status.image}
@@ -72,7 +65,6 @@ export function CarouselDemo({ onNavigate }) {
                         />
                       </div>
 
-                      {/* RIGHT DIV - TITLE AND BUTTON */}
                       <div className="flex h-full translate-x-4 flex-col items-center justify-center gap-10 p-10 md:items-start md:p-20">
                         <h2 className="serif text-4xl font-semibold md:text-5xl">
                           {status.title}
@@ -86,7 +78,6 @@ export function CarouselDemo({ onNavigate }) {
                           View Tasks
                         </button>
                       </div>
-
                     </div>
                   </CardContent>
                 </Card>

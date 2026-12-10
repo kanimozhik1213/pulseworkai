@@ -1,11 +1,9 @@
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, Sparkles, Camera } from "lucide-react";
 import { capacityState, workloadPct } from "./data";
 
-// ==========================================
-// AVATAR WITH PROFILE IMAGE UPLOAD SUPPORT
-// ==========================================
+/* Avatar with profile image upload support */
 
 export function Avatar({
   name = "",
@@ -49,7 +47,9 @@ export function Avatar({
           width: size,
           height: size,
           fontSize: size * 0.38,
-          background: `linear-gradient(135deg,hsl(${hue} 60% 38%),hsl(${(hue + 40) % 360} 70% 55%))`,
+          background: `linear-gradient(135deg,hsl(${hue} 60% 38%),hsl(${
+            (hue + 40) % 360
+          } 70% 55%))`,
         }}
       >
         {imageUrl ? (
@@ -82,9 +82,7 @@ export function Avatar({
   );
 }
 
-// ==========================================
-// PRIORITY BADGE
-// ==========================================
+/* Priority badge */
 
 const PRIORITY = {
   High: {
@@ -121,13 +119,13 @@ export function PriorityBadge({ priority }) {
   );
 }
 
-// ==========================================
-// MODAL
-// ==========================================
+/* Modal */
 
 export function Modal({ title, onClose, children, wide }) {
   useEffect(() => {
-    const h = (e) => e.key === "Escape" && onClose();
+    const h = (e) => {
+      if (e.key === "Escape") onClose();
+    };
 
     window.addEventListener("keydown", h);
 
@@ -165,9 +163,7 @@ export function Modal({ title, onClose, children, wide }) {
   );
 }
 
-// ==========================================
-// CAPACITY METER
-// ==========================================
+/* Capacity meter */
 
 export function CapacityMeter({ active }) {
   const s = capacityState(active);
@@ -176,10 +172,7 @@ export function CapacityMeter({ active }) {
   return (
     <div>
       <div className="mb-1 flex items-center justify-between text-xs">
-        <span
-          className="font-semibold"
-          style={{ color: s.color }}
-        >
+        <span className="font-semibold" style={{ color: s.color }}>
           {s.label}
         </span>
 
@@ -199,9 +192,7 @@ export function CapacityMeter({ active }) {
   );
 }
 
-// ==========================================
-// AI BUTTON
-// ==========================================
+/* AI button */
 
 export function AiButton({
   loading,
@@ -226,25 +217,31 @@ export function AiButton({
   );
 }
 
-// ==========================================
-// TYPING TEXT
-// ==========================================
+/* Typing text animation */
 
 export function TypingText({ text, speed = 16 }) {
-  const [n, setN] = useState(0);
+  const [progress, setProgress] = useState({
+    text,
+    count: 0,
+  });
+
+  const visibleCount =
+    progress.text === text ? progress.count : 0;
 
   useEffect(() => {
-    setN(0);
+    let count = 0;
 
     const id = setInterval(() => {
-      setN((v) => {
-        if (v >= text.length) {
-          clearInterval(id);
-          return v;
-        }
+      count += 1;
 
-        return v + 1;
+      setProgress({
+        text,
+        count: Math.min(count, text.length),
       });
+
+      if (count >= text.length) {
+        clearInterval(id);
+      }
     }, speed);
 
     return () => clearInterval(id);
@@ -252,9 +249,9 @@ export function TypingText({ text, speed = 16 }) {
 
   return (
     <span>
-      {text.slice(0, n)}
+      {text.slice(0, visibleCount)}
 
-      {n < text.length && (
+      {visibleCount < text.length && (
         <span className="d-caret">|</span>
       )}
     </span>

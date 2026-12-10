@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Bell, CheckCheck, Trash2, X } from "lucide-react";
 import api from "../../config/api";
@@ -26,24 +32,38 @@ export default function NotificationCenter({ onOpenBoard }) {
 
   const boxRef = useRef(null);
   const toasted = useRef(new Set());
-  const known = useRef(null); // null = first load not finished yet
+  const known = useRef(null);
   const timers = useRef({});
 
-  const unread = useMemo(() => items.filter((n) => !n.isRead).length, [items]);
+  const unread = useMemo(
+    () => items.filter((n) => !n.isRead).length,
+    [items]
+  );
 
   const dismiss = useCallback((id) => {
     clearTimeout(timers.current[id]);
     delete timers.current[id];
+
     setToasts((prev) => prev.filter((t) => t._id !== id));
   }, []);
 
   const showToast = useCallback(
-    (n) => {
-      if (toasted.current.has(n._id)) return;
-      toasted.current.add(n._id);
+    (notification) => {
+      if (toasted.current.has(notification._id)) return;
 
-      setToasts((prev) => [...prev.filter((t) => t._id !== n._id), n].slice(-4));
-      timers.current[n._id] = setTimeout(() => dismiss(n._id), 7000);
+      toasted.current.add(notification._id);
+
+      setToasts((prev) =>
+        [
+          ...prev.filter((t) => t._id !== notification._id),
+          notification,
+        ].slice(-4)
+      );
+
+      timers.current[notification._id] = setTimeout(
+        () => dismiss(notification._id),
+        7000
+      );
     },
     [dismiss]
   );
@@ -53,48 +73,51 @@ export default function NotificationCenter({ onOpenBoard }) {
       const response = await api.get("/notifications");
       const list = response.data.notifications || [];
 
-      // first load only fills the bell; after that any new unread one gets a popup
       if (known.current === null) {
         known.current = new Set(list.map((n) => n._id));
       } else {
-        list.forEach((n) => {
-          if (!known.current.has(n._id)) {
-            known.current.add(n._id);
-            if (!n.isRead) showToast(n);
+        list.forEach((notification) => {
+          if (!known.current.has(notification._id)) {
+            known.current.add(notification._id);
+
+            if (!notification.isRead) {
+              showToast(notification);
+            }
           }
         });
       }
 
       setItems((prev) => {
         const map = new Map();
-        [...list, ...prev].forEach((n) => {
-          if (!map.has(n._id)) map.set(n._id, n);
+
+        [...list, ...prev].forEach((notification) => {
+          if (!map.has(notification._id)) {
+            map.set(notification._id, notification);
+          }
         });
 
         return [...map.values()]
-          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .sort(
+            (a, b) =>
+              new Date(b.createdAt) - new Date(a.createdAt)
+          )
           .slice(0, 50);
       });
     } catch {
-      /* ignore */
+      // Ignore temporary notification loading errors.
     }
   }, [showToast]);
 
-  // clear everything on logout
-  useEffect(() => {
-    if (role) return;
-
-    toasted.current = new Set();
-    known.current = null;
-    Object.values(timers.current).forEach(clearTimeout);
-    timers.current = {};
-    setItems([]);
-    setToasts([]);
-  }, [role]);
-
-  // live notifications + polling fallback
+  // Load notifications after the effect has completed.
+  // This avoids a synchronous state update inside the effect.
   useEffect(() => {
     if (!role) return undefined;
+
+    const initialLoad = setTimeout(() => {
+      load();
+    }, 0);
+
+    const poll = setInterval(load, 5000);
 
     const onNew = (notification) => {
       known.current?.add(notification._id);
@@ -108,16 +131,15 @@ export default function NotificationCenter({ onOpenBoard }) {
       showToast(notification);
     };
 
-    load();
-    const poll = setInterval(load, 5000);
-
     if (socket) {
       socket.on("notification:new", onNew);
       socket.on("connect", load);
     }
 
     return () => {
+      clearTimeout(initialLoad);
       clearInterval(poll);
+
       if (socket) {
         socket.off("notification:new", onNew);
         socket.off("connect", load);
@@ -125,36 +147,61 @@ export default function NotificationCenter({ onOpenBoard }) {
     };
   }, [role, me?.id, socket, load, showToast]);
 
+  // Close the notification panel when clicking outside.
   useEffect(() => {
-    const close = (e) => {
-      if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false);
+    const close = (event) => {
+      if (
+        boxRef.current &&
+        !boxRef.current.contains(event.target)
+      ) {
+        setOpen(false);
+      }
     };
 
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+
+    return () => {
+      document.removeEventListener("mousedown", close);
+    };
+  }, []);
+
+  // Clear toast timers when this component is removed.
+  useEffect(() => {
+    return () => {
+      Object.values(timers.current).forEach(clearTimeout);
+      timers.current = {};
+    };
   }, []);
 
   const markRead = async (notification) => {
     if (notification.isRead) return;
 
     setItems((prev) =>
-      prev.map((n) => (n._id === notification._id ? { ...n, isRead: true } : n))
+      prev.map((n) =>
+        n._id === notification._id
+          ? { ...n, isRead: true }
+          : n
+      )
     );
 
     try {
-      await api.patch(`/notifications/${notification._id}/read`);
+      await api.patch(
+        `/notifications/${notification._id}/read`
+      );
     } catch {
-      /* ignore */
+      // Ignore temporary API errors.
     }
   };
 
   const markAll = async () => {
-    setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setItems((prev) =>
+      prev.map((n) => ({ ...n, isRead: true }))
+    );
 
     try {
       await api.patch("/notifications/read-all");
     } catch {
-      /* ignore */
+      // Ignore temporary API errors.
     }
   };
 
@@ -164,7 +211,7 @@ export default function NotificationCenter({ onOpenBoard }) {
     try {
       await api.delete("/notifications");
     } catch {
-      /* ignore */
+      // Ignore temporary API errors.
     }
   };
 
@@ -176,10 +223,11 @@ export default function NotificationCenter({ onOpenBoard }) {
         <button
           type="button"
           className="d-btn-ghost relative !px-3"
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => setOpen((value) => !value)}
           aria-label="Notifications"
         >
           <Bell size={17} />
+
           {unread > 0 && (
             <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-[#ff4d9d] px-1 text-[0.65rem] font-bold text-white">
               {unread > 9 ? "9+" : unread}
@@ -193,7 +241,9 @@ export default function NotificationCenter({ onOpenBoard }) {
             style={{ background: "rgba(18,6,15,.96)" }}
           >
             <div className="flex items-center justify-between border-b border-[rgba(243,183,211,.14)] px-4 py-3">
-              <h3 className="serif text-xl font-semibold">Notifications</h3>
+              <h3 className="serif text-xl font-semibold">
+                Notifications
+              </h3>
 
               <div className="flex items-center gap-1">
                 <button
@@ -204,6 +254,7 @@ export default function NotificationCenter({ onOpenBoard }) {
                 >
                   <CheckCheck size={16} />
                 </button>
+
                 <button
                   type="button"
                   className="rounded-full p-2 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
@@ -221,26 +272,34 @@ export default function NotificationCenter({ onOpenBoard }) {
               </p>
             ) : (
               <ul className="max-h-96 overflow-y-auto">
-                {items.map((n) => (
-                  <li key={n._id}>
+                {items.map((notification) => (
+                  <li key={notification._id}>
                     <button
                       type="button"
-                      onClick={() => markRead(n)}
+                      onClick={() => markRead(notification)}
                       className={`flex w-full items-start gap-3 border-b border-[rgba(243,183,211,.08)] px-4 py-3 text-left transition hover:bg-white/5 ${
-                        n.isRead ? "opacity-60" : ""
+                        notification.isRead ? "opacity-60" : ""
                       }`}
                     >
                       <span
                         className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ background: DOT[n.type] || "#ff4d9d" }}
+                        style={{
+                          background:
+                            DOT[notification.type] || "#ff4d9d",
+                        }}
                       />
+
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold">{n.title}</span>
-                        <span className="d-muted block text-sm leading-snug">
-                          {n.message}
+                        <span className="block text-sm font-semibold">
+                          {notification.title}
                         </span>
+
+                        <span className="d-muted block text-sm leading-snug">
+                          {notification.message}
+                        </span>
+
                         <span className="d-muted mt-0.5 block text-xs">
-                          {relTime(n.createdAt)}
+                          {relTime(notification.createdAt)}
                         </span>
                       </span>
                     </button>
@@ -269,11 +328,22 @@ export default function NotificationCenter({ onOpenBoard }) {
             color: "#fbeaf2",
           }}
         >
-          <style>{`@keyframes pw-toast{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}`}</style>
+          <style>{`
+            @keyframes pw-toast {
+              from {
+                opacity: 0;
+                transform: translateX(28px);
+              }
+              to {
+                opacity: 1;
+                transform: none;
+              }
+            }
+          `}</style>
 
-          {toasts.map((n) => (
+          {toasts.map((notification) => (
             <div
-              key={n._id}
+              key={notification._id}
               className="d-panel"
               style={{
                 pointerEvents: "auto",
@@ -282,14 +352,19 @@ export default function NotificationCenter({ onOpenBoard }) {
                 gap: 12,
                 padding: 16,
                 background: "rgba(18,6,15,.97)",
-                border: `1px solid ${DOT[n.type] || "#ff4d9d"}`,
+                border: `1px solid ${
+                  DOT[notification.type] || "#ff4d9d"
+                }`,
                 color: "#fbeaf2",
                 animation: "pw-toast .3s ease-out",
               }}
             >
               <span
                 className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
-                style={{ background: DOT[n.type] || "#ff4d9d" }}
+                style={{
+                  background:
+                    DOT[notification.type] || "#ff4d9d",
+                }}
               />
 
               <button
@@ -297,20 +372,25 @@ export default function NotificationCenter({ onOpenBoard }) {
                 className="min-w-0 flex-1 text-left"
                 style={{ color: "inherit" }}
                 onClick={() => {
-                  dismiss(n._id);
-                  markRead(n);
+                  dismiss(notification._id);
+                  markRead(notification);
                   onOpenBoard?.();
                 }}
               >
-                <span className="block text-sm font-semibold">{n.title}</span>
-                <span className="d-muted block text-sm leading-snug">{n.message}</span>
+                <span className="block text-sm font-semibold">
+                  {notification.title}
+                </span>
+
+                <span className="d-muted block text-sm leading-snug">
+                  {notification.message}
+                </span>
               </button>
 
               <button
                 type="button"
                 aria-label="Dismiss"
                 className="text-[#c9a5b6] hover:text-white"
-                onClick={() => dismiss(n._id)}
+                onClick={() => dismiss(notification._id)}
               >
                 <X size={16} />
               </button>

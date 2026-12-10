@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import { Camera, Upload, User } from "lucide-react";
 
@@ -12,7 +13,6 @@ export default function EmployeeProfile() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // Select profile picture
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
 
@@ -35,7 +35,6 @@ export default function EmployeeProfile() {
     setPreview(URL.createObjectURL(file));
   };
 
-  // Upload profile picture to Cloudinary
   const handleUpload = async () => {
     if (!me) {
       setError("Employee information not found.");
@@ -66,7 +65,7 @@ export default function EmployeeProfile() {
 
       setSelectedFile(null);
       setPreview("");
-    } catch (err) {
+    } catch {
       setError("Something went wrong while uploading.");
     } finally {
       setLoading(false);
@@ -86,7 +85,6 @@ export default function EmployeeProfile() {
 
   return (
     <div className="d-panel mx-auto max-w-xl p-6 text-white">
-
       <div className="mb-6">
         <h2 className="serif text-2xl font-semibold">
           My Profile
@@ -97,12 +95,8 @@ export default function EmployeeProfile() {
         </p>
       </div>
 
-      {/* PROFILE IMAGE */}
-
       <div className="flex flex-col items-center">
-
         <div className="relative">
-
           {profileImage ? (
             <img
               src={profileImage}
@@ -118,7 +112,6 @@ export default function EmployeeProfile() {
           <div className="absolute bottom-1 right-1 rounded-full bg-purple-600 p-2">
             <Camera size={18} />
           </div>
-
         </div>
 
         <h3 className="serif mt-4 text-xl font-semibold">
@@ -132,13 +125,9 @@ export default function EmployeeProfile() {
         <p className="d-muted mt-1 text-sm">
           {me.role}
         </p>
-
       </div>
 
-      {/* EMPLOYEE DETAILS */}
-
       <div className="mt-7 space-y-3">
-
         <div className="rounded-xl bg-white/5 p-4">
           <p className="d-muted text-xs">Employee Name</p>
           <p className="mt-1 font-medium">{me.name}</p>
@@ -171,13 +160,9 @@ export default function EmployeeProfile() {
             )}
           </div>
         </div>
-
       </div>
 
-      {/* SELECT IMAGE */}
-
       <div className="mt-7">
-
         <label className="d-label mb-2 block">
           Upload Profile Picture
         </label>
@@ -192,10 +177,7 @@ export default function EmployeeProfile() {
         <p className="d-muted mt-2 text-xs">
           PNG, JPG or WEBP. Maximum size: 10 MB.
         </p>
-
       </div>
-
-      {/* ERROR MESSAGE */}
 
       {error && (
         <p className="mt-4 rounded-lg bg-red-500/10 p-3 text-sm text-red-400">
@@ -203,15 +185,11 @@ export default function EmployeeProfile() {
         </p>
       )}
 
-      {/* SUCCESS MESSAGE */}
-
       {success && (
         <p className="mt-4 rounded-lg bg-green-500/10 p-3 text-sm text-green-400">
           {success}
         </p>
       )}
-
-      {/* UPLOAD BUTTON */}
 
       <button
         type="button"
@@ -225,7 +203,6 @@ export default function EmployeeProfile() {
           ? "Uploading..."
           : "Upload Profile Picture"}
       </button>
-
     </div>
   );
 }
