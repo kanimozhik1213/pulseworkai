@@ -1,4 +1,3 @@
-
 const express = require("express");
 const router = express.Router();
 
@@ -14,6 +13,9 @@ const {
 // PUBLIC AUTHENTICATION ROUTES
 // ======================================
 
+// Employee registration
+router.post("/register", employeeController.registerEmployee);
+
 // Manager and Employee login
 router.post("/login", employeeController.loginEmployee);
 
@@ -24,7 +26,6 @@ router.post("/logout", employeeController.logoutEmployee);
 // PROTECTED AUTHENTICATION ROUTES
 // ======================================
 
-// Restore session using HttpOnly cookie
 router.get(
   "/me",
   protect,
@@ -35,7 +36,6 @@ router.get(
 // MANAGER ONLY ROUTES
 // ======================================
 
-// Get all employees
 router.get(
   "/",
   protect,
@@ -43,7 +43,27 @@ router.get(
   employeeController.getEmployees
 );
 
-// Create employee
+router.get(
+  "/pending",
+  protect,
+  managerOnly,
+  employeeController.getPendingEmployees
+);
+
+router.patch(
+  "/:id/approve",
+  protect,
+  managerOnly,
+  employeeController.approveEmployee
+);
+
+router.patch(
+  "/:id/reject",
+  protect,
+  managerOnly,
+  employeeController.rejectEmployee
+);
+
 router.post(
   "/",
   protect,
@@ -51,7 +71,6 @@ router.post(
   employeeController.createEmployee
 );
 
-// Update employee
 router.put(
   "/:id",
   protect,
@@ -59,7 +78,6 @@ router.put(
   employeeController.updateEmployee
 );
 
-// Delete employee
 router.delete(
   "/:id",
   protect,
