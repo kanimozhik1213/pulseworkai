@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Users,
   CheckCircle2,
@@ -16,6 +16,18 @@ import api from "../../config/api";
 import TeamActivity from "./TeamActivity";
 
 export default function TeamDashboard({ group, onBack }) {
+  const groupKey = group?._id || group?.id || "no-group";
+
+  return (
+    <TeamDashboardContent
+      key={groupKey}
+      group={group}
+      onBack={onBack}
+    />
+  );
+}
+
+function TeamDashboardContent({ group, onBack }) {
   const { employees = [], role, me } = useApp();
 
   const [activeTab, setActiveTab] = useState("tasks");
@@ -34,11 +46,6 @@ export default function TeamDashboard({ group, onBack }) {
     dueDate: "",
     assignedTo: [],
   });
-
-  useEffect(() => {
-    setMilestones(group?.milestones || []);
-    setTeamTasks(group?.teamTasks || []);
-  }, [group?._id, group?.id, group?.updatedAt]);
 
   if (!group) return null;
 
@@ -271,9 +278,11 @@ export default function TeamDashboard({ group, onBack }) {
             String(member._id || member.id) === id
         );
 
-        return found?.name ||
+        return (
+          found?.name ||
           (typeof person === "object" ? person.name : null) ||
-          "Team member";
+          "Team member"
+        );
       })
       .join(", ");
   };
@@ -591,7 +600,9 @@ export default function TeamDashboard({ group, onBack }) {
                     </div>
 
                     <div className="d-muted mt-3 flex flex-wrap gap-4 text-xs">
-                      <span>Assigned: {getAssigneeNames(task) || "Not assigned"}</span>
+                      <span>
+                        Assigned: {getAssigneeNames(task) || "Not assigned"}
+                      </span>
                       <span>Priority: {task.priority || "medium"}</span>
                       {task.dueDate && (
                         <span className="flex items-center gap-1">

@@ -8,8 +8,12 @@ export default function TeamActivity({ groupId }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // Refresh team activity manually.
   const loadActivity = async () => {
+    if (!groupId) return;
+
     try {
+      setLoading(true);
       setError("");
 
       const response = await api.get(
@@ -20,15 +24,45 @@ export default function TeamActivity({ groupId }) {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        "Unable to load team activity."
+          "Unable to load team activity."
       );
     } finally {
       setLoading(false);
     }
   };
 
+  // Load activity when the group changes.
   useEffect(() => {
-    if (groupId) loadActivity();
+    if (!groupId) return;
+
+    let cancelled = false;
+
+    api
+      .get(`/task-groups/${groupId}/activities`)
+      .then((response) => {
+        if (!cancelled) {
+          setActivities(
+            response.data.activities || []
+          );
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err.response?.data?.message ||
+              "Unable to load team activity."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [groupId]);
 
   return (
@@ -36,23 +70,34 @@ export default function TeamActivity({ groupId }) {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Activity className="text-pink-300" />
+
           <h2 className="serif text-2xl font-semibold">
             Team Activity
           </h2>
         </div>
 
         <button
+          type="button"
           className="d-btn-ghost"
           onClick={loadActivity}
+          disabled={loading}
         >
-          <RefreshCw size={15} /> Refresh
+          <RefreshCw
+            size={15}
+            className={loading ? "animate-spin" : ""}
+          />
+          Refresh
         </button>
       </div>
 
       {loading ? (
-        <p className="d-muted mt-5">Loading activity...</p>
+        <p className="d-muted mt-5">
+          Loading activity...
+        </p>
       ) : error ? (
-        <p className="mt-5 text-sm text-red-300">{error}</p>
+        <p className="mt-5 text-sm text-red-300">
+          {error}
+        </p>
       ) : activities.length === 0 ? (
         <p className="d-muted mt-5">
           No team activity available yet.
@@ -65,7 +110,9 @@ export default function TeamActivity({ groupId }) {
               className="rounded-xl border border-white/10 p-4"
             >
               <p className="font-semibold">
-                {item.employee?.name || item.employeeName || "Team member"}
+                {item.employee?.name ||
+                  item.employeeName ||
+                  "Team member"}
               </p>
 
               <p className="d-muted mt-1 text-sm">
@@ -74,7 +121,9 @@ export default function TeamActivity({ groupId }) {
 
               <p className="d-muted mt-2 text-xs">
                 {item.createdAt
-                  ? new Date(item.createdAt).toLocaleString()
+                  ? new Date(
+                      item.createdAt
+                    ).toLocaleString()
                   : ""}
               </p>
             </div>

@@ -1,4 +1,4 @@
-
+import { useNavigate } from "react-router-dom";
 import { useMemo, useState } from "react";
 import {
   FolderKanban,
@@ -31,7 +31,7 @@ export default function GroupProjects() {
   const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [selectedGroupId, setSelectedGroupId] = useState("");
-
+const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -219,7 +219,7 @@ export default function GroupProjects() {
       return;
     }
 
-    window.location.href = `/project/${projectId}`;
+    navigate(`/project/${projectId}`);
   };
 
   return (
