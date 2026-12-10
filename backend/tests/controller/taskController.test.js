@@ -15,6 +15,12 @@ jest.mock("../../models/Employee", () => ({
   findById: jest.fn(),
 }));
 
+jest.mock("../../models/TaskGroup", () => ({
+  find: jest.fn(),
+  findById: jest.fn(),
+  exists: jest.fn(),
+}));
+
 jest.mock("../../utils/sendNotification", () => ({
   sendNotification: jest.fn().mockResolvedValue(null),
   notifyAllEmployees: jest.fn().mockResolvedValue(null),
@@ -23,6 +29,7 @@ jest.mock("../../utils/sendNotification", () => ({
 
 const Task = require("../../models/Task");
 const Employee = require("../../models/Employee");
+const TaskGroup = require("../../models/TaskGroup");
 const notify = require("../../utils/sendNotification");
 const controller = require("../../controller/taskController");
 
@@ -71,6 +78,11 @@ const makeTask = (overrides = {}) => {
 beforeEach(() => {
   jest.clearAllMocks();
 
+  // TaskGroup.find().select("_id") must resolve to an array.
+  TaskGroup.find.mockReturnValue({
+    select: jest.fn().mockResolvedValue([]),
+  });
+
   notify.sendNotification.mockResolvedValue(null);
   notify.notifyAllEmployees.mockResolvedValue(null);
   notify.notifyAllManagers.mockResolvedValue(null);
@@ -95,6 +107,7 @@ describe("getTasks", () => {
     );
 
     expect(Task.find).toHaveBeenCalledWith({});
+
     expect(res.json).toHaveBeenCalledWith({
       tasks: [
         expect.objectContaining({
@@ -105,7 +118,7 @@ describe("getTasks", () => {
     });
   });
 
-  it("employee gets only own tasks and open todo tasks", async () => {
+  it("employee gets own tasks, shared team tasks and open todo tasks", async () => {
     Task.find.mockReturnValue({
       sort: jest.fn().mockReturnValue({
         lean: jest.fn().mockResolvedValue([]),
@@ -118,10 +131,19 @@ describe("getTasks", () => {
       jest.fn()
     );
 
+    expect(TaskGroup.find).toHaveBeenCalledWith({
+      members: "e1",
+    });
+
     expect(Task.find).toHaveBeenCalledWith({
       $or: [
         { assignedTo: "e1" },
-        { assignedTo: null, status: "todo" },
+        { assignedGroup: { $in: [] } },
+        {
+          assignedTo: null,
+          assignedGroup: null,
+          status: "todo",
+        },
       ],
     });
   });
@@ -143,6 +165,7 @@ describe("createTask", () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(400);
+
     expect(res.json).toHaveBeenCalledWith({
       message: "Task title must contain at least 3 characters.",
     });
@@ -168,6 +191,7 @@ describe("createTask", () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(400);
+
     expect(res.json).toHaveBeenCalledWith({
       message: "Selected employee not found.",
     });
@@ -487,7 +511,8 @@ describe("updateTaskStatus", () => {
     expect(res.status).toHaveBeenCalledWith(403);
 
     expect(res.json).toHaveBeenCalledWith({
-      message: "You can only update your own tasks.",
+      message:
+        "You can only update your own tasks or shared team tasks.",
     });
   });
 
@@ -710,6 +735,7 @@ describe("claimTask", () => {
       {
         _id: "t1",
         assignedTo: null,
+        assignedGroup: null,
         status: "todo",
       },
       {
@@ -762,7 +788,7 @@ describe("claimTask", () => {
     expect(res.status).toHaveBeenCalledWith(409);
 
     expect(res.json).toHaveBeenCalledWith({
-      message: "This task was already taken by someone else.",
+      message: "This task was already taken or belongs to a team.",
     });
   });
 

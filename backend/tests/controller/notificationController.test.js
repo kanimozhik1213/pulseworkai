@@ -3,7 +3,7 @@ jest.mock("../../models/Notification", () => ({
   find: jest.fn(),
   countDocuments: jest.fn(),
   updateMany: jest.fn(),
-  updateOne: jest.fn(),
+  findOneAndUpdate: jest.fn(),
   deleteMany: jest.fn(),
 }));
 
@@ -23,15 +23,17 @@ describe("Notification Controller", () => {
   let res;
   let next;
 
+  const validNotificationId = "507f1f77bcf86cd799439011";
+
   beforeEach(() => {
     jest.clearAllMocks();
 
     req = {
       user: {
-        _id: "employee-db-1",
+        _id: "507f1f77bcf86cd799439011",
       },
       params: {
-        id: "notification-1",
+        id: validNotificationId,
       },
     };
 
@@ -43,22 +45,23 @@ describe("Notification Controller", () => {
     test("returns notifications and unread count", async () => {
       const notifications = [
         {
-          _id: "notification-1",
+          _id: validNotificationId,
           title: "New Task",
           isRead: false,
         },
       ];
 
-      const limit = jest.fn().mockResolvedValue(notifications);
-
-      const sort = jest.fn().mockReturnValue({
-        limit,
+      const limit = jest.fn().mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue(notifications),
+          }),
+        }),
       });
 
-      Notification.find.mockReturnValue({
-        sort,
-      });
+      const sort = jest.fn().mockReturnValue({ limit });
 
+      Notification.find.mockReturnValue({ sort });
       Notification.countDocuments.mockResolvedValue(1);
 
       await getMyNotifications(req, res, next);
@@ -78,7 +81,10 @@ describe("Notification Controller", () => {
         isRead: false,
       });
 
+      expect(res.status).toHaveBeenCalledWith(200);
+
       expect(res.json).toHaveBeenCalledWith({
+        success: true,
         notifications,
         unreadCount: 1,
       });
@@ -97,6 +103,20 @@ describe("Notification Controller", () => {
 
       expect(next).toHaveBeenCalledWith(error);
     });
+
+    test("returns 401 when user is missing", async () => {
+      req.user = null;
+
+      await getMyNotifications(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+
+      expect(res.json).toHaveBeenCalledWith({
+        message: "Authentication required.",
+      });
+
+      expect(Notification.find).not.toHaveBeenCalled();
+    });
   });
 
   describe("markAllRead", () => {
@@ -113,11 +133,16 @@ describe("Notification Controller", () => {
           isRead: false,
         },
         {
-          isRead: true,
+          $set: {
+            isRead: true,
+          },
         }
       );
 
+      expect(res.status).toHaveBeenCalledWith(200);
+
       expect(res.json).toHaveBeenCalledWith({
+        success: true,
         message: "All notifications marked as read.",
       });
 
@@ -137,33 +162,71 @@ describe("Notification Controller", () => {
 
   describe("markRead", () => {
     test("marks only the user's notification as read", async () => {
-      Notification.updateOne.mockResolvedValue({
-        modifiedCount: 1,
-      });
+      const notification = {
+        _id: validNotificationId,
+        isRead: true,
+      };
+
+      Notification.findOneAndUpdate.mockResolvedValue(notification);
 
       await markRead(req, res, next);
 
-      expect(Notification.updateOne).toHaveBeenCalledWith(
+      expect(Notification.findOneAndUpdate).toHaveBeenCalledWith(
         {
-          _id: req.params.id,
+          _id: validNotificationId,
           recipient: req.user._id,
         },
         {
-          isRead: true,
+          $set: {
+            isRead: true,
+          },
+        },
+        {
+          new: true,
         }
       );
 
+      expect(res.status).toHaveBeenCalledWith(200);
+
       expect(res.json).toHaveBeenCalledWith({
+        success: true,
         message: "Notification marked as read.",
+        notification,
       });
 
       expect(next).not.toHaveBeenCalled();
     });
 
+    test("returns 400 for an invalid notification ID", async () => {
+      req.params.id = "invalid-id";
+
+      await markRead(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+
+      expect(res.json).toHaveBeenCalledWith({
+        message: "Invalid notification ID.",
+      });
+
+      expect(Notification.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    test("returns 404 when notification does not belong to user", async () => {
+      Notification.findOneAndUpdate.mockResolvedValue(null);
+
+      await markRead(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+
+      expect(res.json).toHaveBeenCalledWith({
+        message: "Notification not found.",
+      });
+    });
+
     test("passes database errors to next", async () => {
       const error = new Error("Update failed");
 
-      Notification.updateOne.mockRejectedValue(error);
+      Notification.findOneAndUpdate.mockRejectedValue(error);
 
       await markRead(req, res, next);
 
@@ -183,7 +246,10 @@ describe("Notification Controller", () => {
         recipient: req.user._id,
       });
 
+      expect(res.status).toHaveBeenCalledWith(200);
+
       expect(res.json).toHaveBeenCalledWith({
+        success: true,
         message: "Notifications cleared.",
       });
 
