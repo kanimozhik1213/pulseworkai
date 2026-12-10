@@ -1,34 +1,27 @@
+const express = require("express");
+const router = express.Router();
 
-const mongoose = require("mongoose");
+const { protect, managerOnly } = require("../middleware/authMiddleware");
+const taskController = require("../controller/taskController");
 
-const taskGroupSchema = new mongoose.Schema(
-  {
-    name: {
-      type: String,
-      required: [true, "Group name is required"],
-      trim: true,
-      maxlength: 60,
-    },
+router.use(protect);
 
-    members: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "Employee",
-        required: true,
-      },
-    ],
+router.get("/", taskController.getTasks);
+router.get("/:id", taskController.getTaskById);
 
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Employee",
-      required: true,
-    },
-  },
-  {
-    timestamps: true,
-  }
-);
+// Manager only
+router.post("/", managerOnly, taskController.createTask);
+router.put("/:id", managerOnly, taskController.updateTask);
+router.delete("/:id", managerOnly, taskController.deleteTask);
+router.patch("/:id/approve", managerOnly, taskController.approveTask);
+router.patch("/:id/revision", managerOnly, taskController.requestRevision);
 
-taskGroupSchema.index({ members: 1 });
+// Manager or employee who owns the task
+router.patch("/:id/status", taskController.updateTaskStatus);
+router.patch("/:id/subtasks/:subId", taskController.toggleSubtask);
 
-module.exports = mongoose.model("TaskGroup", taskGroupSchema);
+// Employees (permissions checked inside controller)
+router.patch("/:id/claim", taskController.claimTask);
+router.patch("/:id/submit", taskController.submitTask);
+
+module.exports = router;
