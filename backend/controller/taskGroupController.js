@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 
 const TaskGroup = require("../models/TaskGroup");
@@ -10,6 +11,8 @@ const isManager = (user) =>
 
 const getUserId = (user) => user?._id || user?.id;
 
+/* ---------------- GET ALL TASK GROUPS ---------------- */
+
 exports.getTaskGroups = async (req, res) => {
   try {
     const userId = getUserId(req.user);
@@ -21,7 +24,9 @@ exports.getTaskGroups = async (req, res) => {
       });
     }
 
-    const filter = isManager(req.user) ? {} : { members: userId };
+    const filter = isManager(req.user)
+      ? {}
+      : { members: userId };
 
     const groups = await TaskGroup.find(filter)
       .populate("members", "name employeeId role profileImage")
@@ -43,9 +48,10 @@ exports.getTaskGroups = async (req, res) => {
   }
 };
 
+/* ---------------- CREATE TASK GROUP ---------------- */
+
 exports.createTaskGroup = async (req, res) => {
   try {
-    const { name, members } = req.body;
     const creatorId = getUserId(req.user);
 
     if (!creatorId) {
@@ -62,29 +68,56 @@ exports.createTaskGroup = async (req, res) => {
       });
     }
 
-    if (!name || !name.trim()) {
+    // Accept memberIds from the frontend.
+    // Also support members for backward compatibility.
+    const name = String(req.body.name || "").trim();
+
+    const submittedMembers =
+      req.body.memberIds ?? req.body.members;
+
+    if (!name) {
       return res.status(400).json({
         success: false,
         message: "Group name is required",
       });
     }
 
-    if (!Array.isArray(members) || members.length < 2) {
+    if (!Array.isArray(submittedMembers)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select at least two employees",
+      });
+    }
+
+    // Remove duplicate IDs and empty values.
+    const uniqueMembers = [
+      ...new Set(
+        submittedMembers
+          .filter(Boolean)
+          .map((id) => String(id).trim())
+      ),
+    ];
+
+    if (uniqueMembers.length < 2) {
       return res.status(400).json({
         success: false,
         message: "Select at least two employees",
       });
     }
 
-    if (!members.every((id) => mongoose.isValidObjectId(id))) {
+    // Validate MongoDB IDs.
+    if (
+      !uniqueMembers.every((id) =>
+        mongoose.isValidObjectId(id)
+      )
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid employee ID",
       });
     }
 
-    const uniqueMembers = [...new Set(members.map(String))];
-
+    // Confirm every selected ID belongs to an employee account.
     const employees = await Employee.find({
       _id: { $in: uniqueMembers },
       accountRole: "employee",
@@ -97,8 +130,9 @@ exports.createTaskGroup = async (req, res) => {
       });
     }
 
+    // Create the group with all selected employees.
     const group = await TaskGroup.create({
-      name: name.trim(),
+      name,
       members: uniqueMembers,
       createdBy: creatorId,
     });
@@ -122,6 +156,8 @@ exports.createTaskGroup = async (req, res) => {
   }
 };
 
+/* ---------------- DELETE TASK GROUP ---------------- */
+
 exports.deleteTaskGroup = async (req, res) => {
   try {
     const { id } = req.params;
@@ -143,7 +179,8 @@ exports.deleteTaskGroup = async (req, res) => {
       });
     }
 
-    const isCreator = String(group.createdBy) === String(userId);
+    const isCreator =
+      String(group.createdBy) === String(userId);
 
     if (!isManager(req.user) && !isCreator) {
       return res.status(403).json({
