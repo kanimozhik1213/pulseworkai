@@ -15,6 +15,9 @@ const STATUS_LABEL = {
   completed: "Completed",
 };
 
+const TASK_STATUSES = ["todo", "inprogress", "review", "done"];
+const TASK_PRIORITIES = ["low", "medium", "high"];
+
 const PERSON_FIELDS = "name employeeId role accountRole profileImage";
 
 const isManager = (user) => user?.accountRole === "manager";
@@ -59,7 +62,49 @@ const serializeProject = (project) => {
     doneAt: m.doneAt || null,
   }));
 
-  const doneCount = milestones.filter((m) => m.done).length;
+  // Serialize project team tasks.
+  const teamTasks = (p.teamTasks || []).map((task) => ({
+    id: String(task._id),
+    title: task.title,
+    description: task.description || "",
+    priority: task.priority,
+    status: task.status,
+    assignedTo: (task.assignedTo || []).map((person) =>
+      person && person._id
+        ? {
+            id: String(person._id),
+            name: person.name,
+            employeeId: person.employeeId,
+          }
+        : {
+            id: String(person),
+          }
+    ),
+    dueDate: task.dueDate || "",
+    createdBy: task.createdBy
+      ? String(task.createdBy._id || task.createdBy)
+      : null,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+  }));
+
+  const milestoneDoneCount = milestones.filter(
+    (m) => m.done
+  ).length;
+
+  const taskDoneCount = teamTasks.filter(
+    (task) => task.status === "done"
+  ).length;
+
+  // Prefer team task progress when team tasks exist.
+  // Otherwise, use milestone progress.
+  const progress = teamTasks.length
+    ? Math.round((taskDoneCount / teamTasks.length) * 100)
+    : milestones.length
+    ? Math.round(
+        (milestoneDoneCount / milestones.length) * 100
+      )
+    : 0;
 
   return {
     id: String(p._id),
@@ -71,9 +116,8 @@ const serializeProject = (project) => {
     completedAt: p.completedAt || null,
     members: (p.members || []).map(serializeMember),
     milestones,
-    progress: milestones.length
-      ? Math.round((doneCount / milestones.length) * 100)
-      : 0,
+    teamTasks,
+    progress,
     activity: (p.activity || [])
       .slice()
       .reverse()
@@ -83,7 +127,9 @@ const serializeProject = (project) => {
         by: a.by,
         at: a.at,
       })),
-    createdBy: p.createdBy ? String(p.createdBy) : null,
+    createdBy: p.createdBy
+      ? String(p.createdBy._id || p.createdBy)
+      : null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   };
@@ -92,14 +138,16 @@ const serializeProject = (project) => {
 const uniqueIds = (list) => [
   ...new Set(
     (Array.isArray(list) ? list : [])
-      .map((id) => String(id))
+      .map((id) => String(id?._id || id || ""))
       .filter(Boolean)
   ),
 ];
 
 const cleanMilestones = (list) =>
   (Array.isArray(list) ? list : [])
-    .map((m) => String(typeof m === "string" ? m : m?.text || "").trim())
+    .map((m) =>
+      String(typeof m === "string" ? m : m?.text || "").trim()
+    )
     .filter(Boolean)
     .map((text) => ({ text }));
 
@@ -131,7 +179,9 @@ const fetchEmployees = async (ids) => {
 };
 
 const loadProject = (id) =>
-  Project.findById(id).populate("members", PERSON_FIELDS);
+  Project.findById(id)
+    .populate("members", PERSON_FIELDS)
+    .populate("teamTasks.assignedTo", PERSON_FIELDS);
 
 const loadManagers = () =>
   Employee.find({ accountRole: "manager" })
@@ -151,7 +201,10 @@ const addActivity = (project, text, by) => {
   project.activity.push({ text, by });
 
   if (project.activity.length > 100) {
-    project.activity.splice(0, project.activity.length - 100);
+    project.activity.splice(
+      0,
+      project.activity.length - 100
+    );
   }
 };
 
@@ -189,7 +242,6 @@ const notifyProject = (io, project, actor, data) =>
 /* ---------------- READ ---------------- */
 
 // GET /api/projects/employees
-// Returns employees for the project member selection dropdown.
 exports.getProjectEmployees = async (req, res, next) => {
   try {
     const employees = await Employee.find({
@@ -215,6 +267,7 @@ exports.getProjects = async (req, res, next) => {
     const projects = await Project.find(filter)
       .sort({ updatedAt: -1 })
       .populate("members", PERSON_FIELDS)
+      .populate("teamTasks.assignedTo", PERSON_FIELDS)
       .lean();
 
     res.json({
@@ -263,13 +316,11 @@ exports.createProject = async (req, res, next) => {
       });
     }
 
-    const type = req.body.type === "group"
-      ? "group"
-      : "individual";
+    const type =
+      req.body.type === "group" ? "group" : "individual";
 
     let ids = uniqueIds(req.body.memberIds);
 
-    // An employee who creates a project is automatically a member.
     if (!isManager(req.user)) {
       ids = uniqueIds([...ids, String(req.user._id)]);
     }
@@ -307,6 +358,7 @@ exports.createProject = async (req, res, next) => {
     });
 
     await project.populate("members", PERSON_FIELDS);
+    await project.populate("teamTasks.assignedTo", PERSON_FIELDS);
 
     const io = getIo(req);
 
@@ -358,7 +410,6 @@ exports.updateProject = async (req, res, next) => {
       });
     }
 
-    // Only manager or creator can edit the project.
     if (!canManageProject(project, req.user)) {
       return res.status(403).json({
         message: "You cannot edit this project.",
@@ -404,9 +455,11 @@ exports.updateProject = async (req, res, next) => {
     if (memberIds !== undefined) {
       let ids = uniqueIds(memberIds);
 
-      // Keep an employee creator in their own project.
       if (!isManager(req.user)) {
-        ids = uniqueIds([...ids, String(project.createdBy)]);
+        ids = uniqueIds([
+          ...ids,
+          String(project.createdBy),
+        ]);
       }
 
       const rule = validateMemberRules(project.type, ids);
@@ -425,7 +478,9 @@ exports.updateProject = async (req, res, next) => {
         });
       }
 
-      const oldIds = previousMembers.map((m) => String(m._id));
+      const oldIds = previousMembers.map((m) =>
+        String(m._id)
+      );
 
       added = employees.filter(
         (e) => !oldIds.includes(String(e._id))
@@ -456,6 +511,7 @@ exports.updateProject = async (req, res, next) => {
 
     await project.save();
     await project.populate("members", PERSON_FIELDS);
+    await project.populate("teamTasks.assignedTo", PERSON_FIELDS);
 
     const io = getIo(req);
 
@@ -839,6 +895,222 @@ exports.updateStatus = async (req, res, next) => {
           : "Project status updated",
       message: `${req.user.name} moved "${project.name}" to ${STATUS_LABEL[status]}`,
       type: "project_status",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* ---------------- PROJECT TEAM TASKS ---------------- */
+
+// POST /api/projects/:id/tasks
+// Only managers can create team tasks.
+exports.createTeamTask = async (req, res, next) => {
+  try {
+    if (!isManager(req.user)) {
+      return res.status(403).json({
+        message: "Only managers can create team tasks.",
+      });
+    }
+
+    const project = await loadProject(req.params.id);
+
+    if (!project) {
+      return res.status(404).json({
+        message: "Project not found.",
+      });
+    }
+
+    const title = String(req.body.title || "").trim();
+    const description = String(
+      req.body.description || ""
+    ).trim();
+
+    const priority = req.body.priority || "medium";
+    const dueDate = String(req.body.dueDate || "");
+
+    const assignedIds = uniqueIds(req.body.assignedTo);
+
+    if (!title) {
+      return res.status(400).json({
+        message: "Enter a task title.",
+      });
+    }
+
+    if (!TASK_PRIORITIES.includes(priority)) {
+      return res.status(400).json({
+        message: "Invalid task priority.",
+      });
+    }
+
+    if (!assignedIds.length) {
+      return res.status(400).json({
+        message: "Assign the task to at least one project member.",
+      });
+    }
+
+    if (
+      !assignedIds.every((id) =>
+        mongoose.isValidObjectId(id)
+      )
+    ) {
+      return res.status(400).json({
+        message: "Invalid employee selected.",
+      });
+    }
+
+    const projectMemberIds = project.members.map((member) =>
+      String(member._id || member)
+    );
+
+    if (
+      !assignedIds.every((id) =>
+        projectMemberIds.includes(id)
+      )
+    ) {
+      return res.status(400).json({
+        message: "Tasks can only be assigned to project members.",
+      });
+    }
+
+    project.teamTasks.push({
+      title,
+      description,
+      priority,
+      dueDate,
+      assignedTo: assignedIds,
+      createdBy: req.user._id,
+      status: "todo",
+    });
+
+    addActivity(
+      project,
+      `${req.user.name} created team task "${title}"`,
+      req.user.name
+    );
+
+    await project.save();
+
+    await project.populate("members", PERSON_FIELDS);
+    await project.populate("teamTasks.assignedTo", PERSON_FIELDS);
+
+    const io = getIo(req);
+
+    emitProject(io, "project:updated", project);
+
+    logger.info("Team task created", {
+      type: "audit",
+      action: "project_task_create",
+      projectId: String(project._id),
+      taskTitle: title,
+      by: req.user.employeeId,
+    });
+
+    res.status(201).json({
+      message: "Team task created successfully.",
+      project: serializeProject(project),
+    });
+
+    notifyProject(io, project, req.user, {
+      title: "New team task assigned",
+      message: `${req.user.name} created "${title}" in "${project.name}"`,
+      type: "project_task",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// PATCH /api/projects/:id/tasks/:taskId/status
+// Assigned employees can update their own tasks.
+// Managers can update any team task.
+exports.updateTeamTaskStatus = async (req, res, next) => {
+  try {
+    const status = req.body.status;
+
+    if (!TASK_STATUSES.includes(status)) {
+      return res.status(400).json({
+        message: "Invalid task status.",
+      });
+    }
+
+    const project = await loadProject(req.params.id);
+
+    if (!project) {
+      return res.status(404).json({
+        message: "Project not found.",
+      });
+    }
+
+    if (!canAccess(project, req.user)) {
+      return res.status(403).json({
+        message: "You are not a member of this project.",
+      });
+    }
+
+    const task = project.teamTasks.id(req.params.taskId);
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Team task not found.",
+      });
+    }
+
+    const assigned = (task.assignedTo || []).some((person) =>
+      sameId(person._id || person, req.user._id)
+    );
+
+    if (!isManager(req.user) && !assigned) {
+      return res.status(403).json({
+        message: "You can only update tasks assigned to you.",
+      });
+    }
+
+    const previousStatus = task.status;
+
+    if (previousStatus === status) {
+      return res.json({
+        message: "Task status is already up to date.",
+        project: serializeProject(project),
+      });
+    }
+
+    task.status = status;
+    task.updatedAt = new Date();
+
+    addActivity(
+      project,
+      `${req.user.name} changed "${task.title}" from ${previousStatus} to ${status}`,
+      req.user.name
+    );
+
+    await project.save();
+
+    await project.populate("members", PERSON_FIELDS);
+    await project.populate("teamTasks.assignedTo", PERSON_FIELDS);
+
+    const io = getIo(req);
+
+    emitProject(io, "project:updated", project);
+
+    logger.info("Team task status updated", {
+      type: "audit",
+      action: "project_task_status",
+      projectId: String(project._id),
+      taskId: String(task._id),
+      status,
+      by: req.user.employeeId,
+    });
+
+    res.json({
+      message: "Team task status updated.",
+      project: serializeProject(project),
+    });
+
+    notifyProject(io, project, req.user, {
+      title: "Team task updated",
+      message: `${req.user.name} changed "${task.title}" to ${status}`,
+      type: "project_task",
     });
   } catch (error) {
     next(error);

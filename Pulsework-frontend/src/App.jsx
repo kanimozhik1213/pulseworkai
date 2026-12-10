@@ -2,7 +2,6 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 
 import Landingpage from "./components/ui/Landingpage";
-import LoginForm from "./components/ui/LoginForm";
 import AppShell from "./components/dashboard/AppShell";
 import AIChatbot from "./components/ui/AIChatbot";
 
@@ -12,11 +11,26 @@ function App() {
       <Routes>
         <Route path="/" element={<Landingpage />} />
 
-        <Route path="/login" element={<LoginForm />} />
+        <Route
+          path="/login"
+          element={<Landingpage initialPage="login" />}
+        />
 
-        <Route path="/dashboard" element={<AppShell />} />
+        <Route
+          path="/dashboard"
+          element={<AppShell />}
+        />
 
-        <Route path="*" element={<Navigate to="/" replace />} />
+        {/* Team dashboard route */}
+        <Route
+          path="/team/:groupId"
+          element={<AppShell />}
+        />
+
+        <Route
+          path="*"
+          element={<Navigate to="/" replace />}
+        />
       </Routes>
 
       <AIChatbot />

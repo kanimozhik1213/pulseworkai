@@ -371,66 +371,92 @@ export function AppProvider({ children }) {
     }
   }, [session.role, session.meId]);
 
-  /* ---------- create task group ---------- */
+  
 
-  const createTaskGroup = async (data) => {
-    if (role !== "manager") {
-      return {
-        success: false,
-        message: "Only the manager can create task groups.",
-      };
-    }
+  
+/* ---------- create task group ---------- */
 
-    const name = String(data.name || "").trim();
+const createTaskGroup = async (data) => {
+  if (role !== "manager") {
+    return {
+      success: false,
+      message: "Only the manager can create task groups.",
+    };
+  }
 
-    const memberIds = [
-      ...new Set((data.memberIds || []).map(String)),
-    ];
+  const name = String(data?.name || "").trim();
 
-    if (!name) {
-      return {
-        success: false,
-        message: "Enter a group name.",
-      };
-    }
+  // Convert selected IDs into unique strings.
+  const memberIds = [
+    ...new Set(
+      (Array.isArray(data?.memberIds) ? data.memberIds : [])
+        .filter(Boolean)
+        .map((id) => String(id).trim())
+    ),
+  ];
 
-    if (memberIds.length < 2) {
-      return {
-        success: false,
-        message: "Select at least two employees.",
-      };
-    }
+  if (!name) {
+    return {
+      success: false,
+      message: "Enter a group name.",
+    };
+  }
 
-    try {
-      const response = await api.post("/task-groups", {
-        name,
-        memberIds,
-      });
+  if (memberIds.length < 2) {
+    return {
+      success: false,
+      message: "Select at least two employees.",
+    };
+  }
 
-      const savedGroup = formatGroup(response.data.group);
+  // Validate that all selected IDs belong to employees.
+  const validEmployeeIds = allEmployees
+    .filter((employee) => employee.accountRole !== "manager")
+    .map((employee) => String(employee.id));
 
-      setTaskGroups((previous) => [
-        savedGroup,
-        ...previous.filter(
-          (group) => group.id !== savedGroup.id
-        ),
-      ]);
+  const invalidIds = memberIds.filter(
+    (id) => !validEmployeeIds.includes(id)
+  );
 
-      return {
-        success: true,
-        group: savedGroup,
-        message: "Task group created successfully.",
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: apiMessage(
-          error,
-          "Unable to create task group."
-        ),
-      };
-    }
-  };
+  if (invalidIds.length > 0) {
+    return {
+      success: false,
+      message: "Some selected employees could not be identified. Refresh and select again.",
+    };
+  }
+
+  try {
+    const response = await api.post("/task-groups", {
+      name,
+      memberIds,
+    });
+
+    const groupData = response.data.group || response.data;
+
+    const savedGroup = formatGroup(groupData);
+
+    setTaskGroups((previous) => [
+      savedGroup,
+      ...previous.filter(
+        (group) => String(group.id) !== String(savedGroup.id)
+      ),
+    ]);
+
+    return {
+      success: true,
+      group: savedGroup,
+      message: "Task group created successfully.",
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: apiMessage(
+        error,
+        "Unable to create task group."
+      ),
+    };
+  }
+};
 
   /* ---------- load group projects ---------- */
 

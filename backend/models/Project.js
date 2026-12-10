@@ -1,66 +1,31 @@
-const mongoose = require("mongoose");
 
-const milestoneSchema = new mongoose.Schema({
-  text: { type: String, required: true, trim: true },
-  done: { type: Boolean, default: false },
-  doneBy: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: "Employee",
-    default: null,
-  },
-  doneAt: { type: Date, default: null },
-});
-
-const activitySchema = new mongoose.Schema(
+const teamTaskSchema = new mongoose.Schema(
   {
-    text: { type: String, required: true },
-    by: { type: String, default: "" },
-    at: { type: Date, default: Date.now },
-  },
-  { _id: false }
-);
-
-const projectSchema = new mongoose.Schema(
-  {
-    name: { type: String, required: true, trim: true, minlength: 3 },
-    description: { type: String, default: "", trim: true },
-
-    // individual = 1 member, group = 2 or more members (no upper limit)
-    type: {
+    title: { type: String, required: true, trim: true },
+    description: { type: String, default: "" },
+    priority: {
       type: String,
-      enum: ["individual", "group"],
-      default: "individual",
+      enum: ["low", "medium", "high"],
+      default: "medium",
     },
-
     status: {
       type: String,
-      enum: ["planning", "inprogress", "review", "completed"],
-      default: "planning",
+      enum: ["todo", "inprogress", "review", "done"],
+      default: "todo",
     },
-
-    members: [
+    assignedTo: [
       {
         type: mongoose.Schema.Types.ObjectId,
         ref: "Employee",
       },
     ],
-
-    milestones: { type: [milestoneSchema], default: [] },
-    activity: { type: [activitySchema], default: [] },
-
     dueDate: { type: String, default: "" },
-    completedAt: { type: Date, default: null },
-
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Employee",
-      default: null,
     },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
-
-projectSchema.index({ members: 1 });
-
-module.exports =
-  mongoose.models.Project || mongoose.model("Project", projectSchema);

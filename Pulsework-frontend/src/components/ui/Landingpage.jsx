@@ -306,8 +306,8 @@ const styles = `
 }
 `;
 
-function LandingPage() {
-  const [page, setPage] = useState("home");
+function LandingPage({ initialPage = "home" }) {
+  const [page, setPage] = useState(initialPage);
   const [tasks, setTasks] = useState([]);
 
   const addTask = (data) => {

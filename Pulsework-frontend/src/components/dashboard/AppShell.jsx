@@ -1,3 +1,4 @@
+
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 
@@ -21,6 +22,7 @@ import TeamDirectory from "./TeamDirectory";
 import EmployeeProfile from "./EmployeeProfile";
 import TaskGroups from "./TaskGroups";
 import GroupProjects from "./GroupProjects";
+import TeamDashboard from "./TeamDashboard";
 import NotificationCenter from "./NotificationCenter";
 
 import { Avatar } from "./ui";
@@ -61,11 +63,7 @@ const css = `
   inset:0;
   z-index:-4;
   pointer-events:none;
-  background:radial-gradient(
-    45% 55% at 16% 48%,
-    rgba(200,40,190,.32),
-    transparent 70%
-  );
+  background:radial-gradient(45% 55% at 16% 48%,rgba(200,40,190,.32),transparent 70%);
 }
 
 .d-robot {
@@ -81,16 +79,8 @@ const css = `
   object-fit:contain;
   object-position:left center;
   pointer-events:none;
-  -webkit-mask-image:linear-gradient(
-    90deg,
-    #000 65%,
-    transparent 100%
-  );
-  mask-image:linear-gradient(
-    90deg,
-    #000 65%,
-    transparent 100%
-  );
+  -webkit-mask-image:linear-gradient(90deg,#000 65%,transparent 100%);
+  mask-image:linear-gradient(90deg,#000 65%,transparent 100%);
   transition:opacity .4s;
 }
 
@@ -104,16 +94,8 @@ const css = `
   z-index:-1;
   pointer-events:none;
   background:
-    linear-gradient(
-      180deg,
-      #12060f 0%,
-      rgba(18,6,15,0) 14%
-    ),
-    linear-gradient(
-      0deg,
-      rgba(18,6,15,.7) 0%,
-      rgba(18,6,15,0) 25%
-    );
+    linear-gradient(180deg,#12060f 0%,rgba(18,6,15,0) 14%),
+    linear-gradient(0deg,rgba(18,6,15,.7) 0%,rgba(18,6,15,0) 25%);
 }
 
 .d-pulse {
@@ -127,8 +109,7 @@ const css = `
   pointer-events:none;
 }
 
-.d-track,
-.d-fly {
+.d-track,.d-fly {
   fill:none;
   stroke-linecap:round;
   stroke-linejoin:round;
@@ -175,9 +156,7 @@ const css = `
   stroke-width:4.5;
   stroke-dasharray:.03 3;
   animation-name:d-head;
-  filter:
-    drop-shadow(0 0 6px #ff4d9d)
-    drop-shadow(0 0 14px #ff4d9d);
+  filter:drop-shadow(0 0 6px #ff4d9d) drop-shadow(0 0 14px #ff4d9d);
 }
 
 @keyframes d-long {
@@ -196,36 +175,17 @@ const css = `
 }
 
 @media (max-width:900px) {
-  .d-robot {
-    opacity:.25;
-    left:0;
-  }
-
-  .d-robot.dim {
-    opacity:.15;
-  }
-
-  .d-pulse {
-    top:24vh;
-    height:130px;
-  }
+  .d-robot { opacity:.25; left:0; }
+  .d-robot.dim { opacity:.15; }
+  .d-pulse { top:24vh; height:130px; }
 }
 
 @media (prefers-reduced-motion:reduce) {
-  .d-fly {
-    animation:none;
-  }
-
-  .d-fly--glow,
-  .d-fly--long,
-  .d-fly--mid {
-    display:none;
-  }
+  .d-fly { animation:none; }
+  .d-fly--glow,.d-fly--long,.d-fly--mid { display:none; }
 }
 
-.d-muted {
-  color:#c9a5b6;
-}
+.d-muted { color:#c9a5b6; }
 
 .d-panel {
   background:rgba(24,9,20,.62);
@@ -265,19 +225,9 @@ const css = `
   box-shadow:0 0 0 3px rgba(255,77,157,.2);
 }
 
-.d-field::placeholder {
-  color:#c9a5b6;
-  opacity:.7;
-}
-
-.d-field option {
-  background:#12060f;
-  color:#fbeaf2;
-}
-
-.d-field[type="date"] {
-  color-scheme:dark;
-}
+.d-field::placeholder { color:#c9a5b6; opacity:.7; }
+.d-field option { background:#12060f; color:#fbeaf2; }
+.d-field[type="date"] { color-scheme:dark; }
 
 .d-pill {
   width:100%;
@@ -297,10 +247,7 @@ const css = `
   box-shadow:0 0 0 3px rgba(255,77,157,.22);
 }
 
-.d-pill::placeholder {
-  color:#c9a5b6;
-  opacity:.8;
-}
+.d-pill::placeholder { color:#c9a5b6; opacity:.8; }
 
 .d-btn {
   display:inline-flex;
@@ -322,10 +269,7 @@ const css = `
   box-shadow:0 0 20px rgba(255,77,157,.4);
 }
 
-.d-btn:disabled {
-  opacity:.5;
-  cursor:not-allowed;
-}
+.d-btn:disabled { opacity:.5; cursor:not-allowed; }
 
 .d-btn-ghost {
   display:inline-flex;
@@ -347,10 +291,7 @@ const css = `
   box-shadow:0 0 18px rgba(255,77,157,.25);
 }
 
-.d-btn-ghost:disabled {
-  opacity:.35;
-  cursor:not-allowed;
-}
+.d-btn-ghost:disabled { opacity:.35; cursor:not-allowed; }
 
 .d-ai {
   position:relative;
@@ -364,79 +305,42 @@ const css = `
   color:#fff;
   cursor:pointer;
   border:1.5px solid transparent;
-  background:
-    linear-gradient(#1a0b22,#1a0b22) padding-box,
-    linear-gradient(90deg,#6366f1,#a855f7,#ec4899) border-box;
+  background:linear-gradient(#1a0b22,#1a0b22) padding-box,linear-gradient(90deg,#6366f1,#a855f7,#ec4899) border-box;
   box-shadow:0 0 18px rgba(139,92,246,.35);
   transition:box-shadow .2s;
 }
 
-.d-ai:hover {
-  box-shadow:0 0 28px rgba(168,85,247,.6);
-}
-
-.d-ai:disabled {
-  cursor:wait;
-}
+.d-ai:hover { box-shadow:0 0 28px rgba(168,85,247,.6); }
+.d-ai:disabled { cursor:wait; }
 
 .d-sheen {
   position:absolute;
   inset:0;
-  background:linear-gradient(
-    100deg,
-    transparent 20%,
-    rgba(255,255,255,.3) 50%,
-    transparent 80%
-  );
+  background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.3) 50%,transparent 80%);
   transform:translateX(-100%);
   animation:d-sheen .9s linear infinite;
 }
 
-@keyframes d-sheen {
-  to { transform:translateX(100%); }
-}
+@keyframes d-sheen { to { transform:translateX(100%); } }
 
 .d-shimmer {
-  background:linear-gradient(
-    90deg,
-    rgba(255,255,255,.05),
-    rgba(255,255,255,.18),
-    rgba(255,255,255,.05)
-  );
+  background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.18),rgba(255,255,255,.05));
   background-size:200% 100%;
   animation:d-shim 1.1s linear infinite;
 }
 
-@keyframes d-shim {
-  to { background-position:-200% 0; }
-}
-
-.d-caret {
-  animation:d-blink 1s steps(1) infinite;
-}
-
-@keyframes d-blink {
-  50% { opacity:0; }
-}
-
-.d-live {
-  animation:d-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes d-pulse {
-  50% { opacity:.3; }
-}
+@keyframes d-shim { to { background-position:-200% 0; } }
+.d-caret { animation:d-blink 1s steps(1) infinite; }
+@keyframes d-blink { 50% { opacity:0; } }
+.d-live { animation:d-pulse 1.4s ease-in-out infinite; }
+@keyframes d-pulse { 50% { opacity:.3; } }
 
 .d-ai-box {
   border-radius:16px;
   padding:1rem 1.2rem;
   border:1px solid rgba(139,92,246,.45);
   backdrop-filter:blur(10px);
-  background:linear-gradient(
-    120deg,
-    rgba(99,102,241,.2),
-    rgba(236,72,153,.14)
-  );
+  background:linear-gradient(120deg,rgba(99,102,241,.2),rgba(236,72,153,.14));
 }
 
 .d-tag {
@@ -488,9 +392,7 @@ const css = `
   transition:background .15s,box-shadow .15s;
 }
 
-.d-nav:hover {
-  background:rgba(243,183,211,.1);
-}
+.d-nav:hover { background:rgba(243,183,211,.1); }
 
 .d-nav.active {
   background:#b8386d;
@@ -503,83 +405,34 @@ const NAV = [
   { key: "home", label: "Home", icon: House },
   { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { key: "board", label: "Task Board", icon: KanbanSquare },
-  {
-    key: "team",
-    label: "Add Employee",
-    icon: UserPlus,
-    managerOnly: true,
-  },
+  { key: "team", label: "Add Employee", icon: UserPlus, managerOnly: true },
   { key: "groups", label: "Task Groups", icon: Users },
   { key: "projects", label: "Group Projects", icon: FolderKanban },
-  {
-    key: "profile",
-    label: "My Profile",
-    icon: UserRound,
-    employeeOnly: true,
-  },
+  { key: "profile", label: "My Profile", icon: UserRound, employeeOnly: true },
 ];
 
 function Frame({ dim, children }) {
   return (
     <div className="dash">
       <style>{css}</style>
-
       <div className="d-glow" aria-hidden="true" />
 
-      <svg
-        className="d-pulse"
-        viewBox="0 0 1200 190"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
+      <svg className="d-pulse" viewBox="0 0 1200 190" preserveAspectRatio="none" aria-hidden="true">
         <defs>
-          <filter
-            id="dBlur"
-            x="-5%"
-            y="-60%"
-            width="110%"
-            height="220%"
-          >
+          <filter id="dBlur" x="-5%" y="-60%" width="110%" height="220%">
             <feGaussianBlur stdDeviation="7" />
           </filter>
         </defs>
 
         <path d={PULSE_PATH} className="d-track" />
-
-        <path
-          d={PULSE_PATH}
-          pathLength="1"
-          className="d-fly d-fly--glow"
-          filter="url(#dBlur)"
-        />
-
-        <path
-          d={PULSE_PATH}
-          pathLength="1"
-          className="d-fly d-fly--long"
-        />
-
-        <path
-          d={PULSE_PATH}
-          pathLength="1"
-          className="d-fly d-fly--mid"
-        />
-
-        <path
-          d={PULSE_PATH}
-          pathLength="1"
-          className="d-fly d-fly--head"
-        />
+        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--glow" filter="url(#dBlur)" />
+        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--long" />
+        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--mid" />
+        <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--head" />
       </svg>
 
-      <img
-        src={robot}
-        alt=""
-        className={`d-robot ${dim ? "dim" : ""}`}
-      />
-
+      <img src={robot} alt="" className={`d-robot ${dim ? "dim" : ""}`} />
       <div className="d-shade" aria-hidden="true" />
-
       {children}
     </div>
   );
@@ -588,12 +441,7 @@ function Frame({ dim, children }) {
 function Brand() {
   return (
     <div className="flex items-center gap-3">
-      <img
-        src={logo}
-        alt="PulseWorks-AI"
-        className="h-10 w-10 shrink-0 rounded-xl object-cover"
-      />
-
+      <img src={logo} alt="PulseWorks-AI" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
       <span className="serif hidden text-xl font-bold tracking-[0.18em] sm:inline">
         PULSEWORKS<span className="text-[#d98aab]">-AI</span>
       </span>
@@ -602,11 +450,7 @@ function Brand() {
 }
 
 function LoginScreen({ onExit }) {
-  const {
-    loginManager,
-    loginEmployee,
-    employeesError,
-  } = useApp();
+  const { loginManager, loginEmployee, employeesError } = useApp();
 
   const [type, setType] = useState("manager");
   const [employeeId, setEmployeeId] = useState("");
@@ -624,6 +468,8 @@ function LoginScreen({ onExit }) {
   const submit = async (event) => {
     event.preventDefault();
 
+    if (busy) return;
+
     setError("");
     setBusy(true);
 
@@ -633,13 +479,11 @@ function LoginScreen({ onExit }) {
           ? await loginManager(password)
           : await loginEmployee(employeeId, password);
 
-      if (!result.success) {
-        setError(result.message);
+      if (!result?.success) {
+        setError(result?.message || "Login failed. Please try again.");
       }
     } catch (err) {
-      setError(
-        err?.message || "Unable to login. Please try again."
-      );
+      setError(err?.message || "Unable to login. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -650,13 +494,8 @@ function LoginScreen({ onExit }) {
       <header className="sticky top-0 z-20 border-b border-[rgba(243,183,211,.12)] bg-[rgba(18,6,15,.82)] backdrop-blur-md">
         <div className="flex items-center justify-between px-4 py-3 md:px-8">
           <Brand />
-
           {onExit && (
-            <button
-              type="button"
-              className="d-btn-ghost"
-              onClick={onExit}
-            >
+            <button type="button" className="d-btn-ghost" onClick={onExit}>
               <Globe size={16} />
               Back to website
             </button>
@@ -665,19 +504,11 @@ function LoginScreen({ onExit }) {
       </header>
 
       <main className="flex min-h-[calc(100vh-72px)] items-center justify-center px-4 py-10 md:justify-end md:pr-[8vw]">
-        <div
-          className="d-panel w-full max-w-md p-8 md:p-10"
-          style={{ background: "rgba(18,6,15,.82)" }}
-        >
-          <p className="text-center text-xs tracking-[0.3em] text-[#d98aab]">
-            PULSEWORKS-AI
-          </p>
+        <div className="d-panel w-full max-w-md p-8 md:p-10" style={{ background: "rgba(18,6,15,.82)" }}>
+          <p className="text-center text-xs tracking-[0.3em] text-[#d98aab]">PULSEWORKS-AI</p>
 
           <h2 className="serif mt-2 text-center text-4xl font-semibold leading-tight">
-            Welcome{" "}
-            <span className="script text-5xl text-[#f3b7d3]">
-              Back
-            </span>
+            Welcome <span className="script text-5xl text-[#f3b7d3]">Back</span>
           </h2>
 
           <p className="d-muted mt-3 text-center text-sm">
@@ -686,25 +517,15 @@ function LoginScreen({ onExit }) {
 
           <div className="mt-6 grid grid-cols-2 gap-1 rounded-full border border-[#d98aab]/50 p-1">
             {[
-              {
-                key: "manager",
-                label: "Manager",
-                icon: LockKeyhole,
-              },
-              {
-                key: "employee",
-                label: "Employee",
-                icon: UserRound,
-              },
+              { key: "manager", label: "Manager", icon: LockKeyhole },
+              { key: "employee", label: "Employee", icon: UserRound },
             ].map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => switchType(key)}
                 className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-sm font-semibold transition ${
-                  type === key
-                    ? "bg-[#b8386d] text-white"
-                    : "text-[#f3b7d3]"
+                  type === key ? "bg-[#b8386d] text-white" : "text-[#f3b7d3]"
                 }`}
               >
                 <Icon size={15} />
@@ -713,23 +534,15 @@ function LoginScreen({ onExit }) {
             ))}
           </div>
 
-          <form
-            onSubmit={submit}
-            className="mt-6 flex flex-col gap-4"
-          >
+          <form onSubmit={submit} className="mt-6 flex flex-col gap-4">
             {type === "employee" && (
               <div>
-                <label className="d-label">
-                  Employee ID
-                </label>
-
+                <label className="d-label">Employee ID</label>
                 <input
                   className="d-pill"
                   placeholder="Enter your Employee ID"
                   value={employeeId}
-                  onChange={(event) =>
-                    setEmployeeId(event.target.value)
-                  }
+                  onChange={(event) => setEmployeeId(event.target.value)}
                   autoComplete="username"
                   required
                 />
@@ -737,40 +550,25 @@ function LoginScreen({ onExit }) {
             )}
 
             <div>
-              <label className="d-label">
-                Password
-              </label>
-
+              <label className="d-label">Password</label>
               <input
                 type="password"
                 className="d-pill"
                 placeholder="Enter your password"
                 value={password}
-                onChange={(event) =>
-                  setPassword(event.target.value)
-                }
+                onChange={(event) => setPassword(event.target.value)}
                 autoComplete="current-password"
                 required
               />
             </div>
 
-            {error && (
-              <p className="ml-3 text-sm text-[#ff9bb8]">
-                {error}
-              </p>
-            )}
+            {error && <p className="ml-3 text-sm text-[#ff9bb8]">{error}</p>}
 
             {!error && employeesError && (
-              <p className="ml-3 text-sm text-[#fde68a]">
-                {employeesError}
-              </p>
+              <p className="ml-3 text-sm text-[#fde68a]">{employeesError}</p>
             )}
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="d-btn mt-1 w-full !py-3"
-            >
+            <button type="submit" disabled={busy} className="d-btn mt-1 w-full !py-3">
               {busy ? "Logging in..." : "Login"}
             </button>
           </form>
@@ -793,6 +591,11 @@ function AppContent({ onExit }) {
     logout,
     employeesLoading,
     uploadProfileImage,
+    taskGroups = [],
+    groupsLoading = false,
+    groupProjects = [],
+    projectsLoading = false,
+    reloadGroupProjects,
   } = useApp();
 
   const location = useLocation();
@@ -803,13 +606,43 @@ function AppContent({ onExit }) {
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
 
-  // Protect special routes based on the logged-in role.
-  // Do not call setState inside this effect.
+  // TASK GROUP ROUTE
+  const isTeamRoute = location.pathname.startsWith("/team/");
+
+  const teamGroupId = isTeamRoute
+    ? location.pathname.split("/")[2]
+    : null;
+
+  // GROUP PROJECT ROUTE
+  const isProjectRoute = location.pathname.startsWith("/project/");
+
+  const projectId = isProjectRoute
+    ? location.pathname.split("/")[2]
+    : null;
+
+  const isWorkspaceRoute = isTeamRoute || isProjectRoute;
+
+  // Find Task Group
+  const selectedGroup = taskGroups.find(
+    (group) =>
+      String(group._id || group.id) === String(teamGroupId)
+  );
+
+  // Find Group Project
+  const selectedProject = groupProjects.find(
+    (project) =>
+      String(project._id || project.id) === String(projectId)
+  );
+
+  // Refresh project data when a project URL is opened.
   useEffect(() => {
-    if (
-      location.pathname === "/manager/createtask" &&
-      role === "employee"
-    ) {
+    if (isProjectRoute && reloadGroupProjects) {
+      reloadGroupProjects();
+    }
+  }, [isProjectRoute, projectId, reloadGroupProjects]);
+
+  useEffect(() => {
+    if (location.pathname === "/manager/createtask" && role === "employee") {
       navigate("/dashboard", { replace: true });
     }
 
@@ -818,22 +651,20 @@ function AppContent({ onExit }) {
     }
   }, [location.pathname, role, navigate]);
 
-  if (employeesLoading) {
-    return (
-      <Frame>
-        <div className="grid min-h-screen place-items-center">
-          <p className="d-muted">
-            Loading workspace...
-          </p>
-        </div>
-      </Frame>
-    );
-  }
-
   if (!role) {
     return (
       <Frame>
         <LoginScreen onExit={onExit} />
+      </Frame>
+    );
+  }
+
+  if (employeesLoading) {
+    return (
+      <Frame>
+        <div className="grid min-h-screen place-items-center">
+          <p className="d-muted">Loading workspace...</p>
+        </div>
       </Frame>
     );
   }
@@ -844,16 +675,15 @@ function AppContent({ onExit }) {
       (!item.employeeOnly || role === "employee")
   );
 
-  // The manager create-task URL should display the Task Board.
-  const requestedPage =
-    location.pathname === "/manager/createtask" &&
-    role === "manager"
+  const requestedPage = isWorkspaceRoute
+    ? isProjectRoute
+      ? "projects"
+      : "groups"
+    : location.pathname === "/manager/createtask" && role === "manager"
       ? "board"
       : page;
 
-  const current = nav.some(
-    (item) => item.key === requestedPage
-  )
+  const current = nav.some((item) => item.key === requestedPage)
     ? requestedPage
     : "dashboard";
 
@@ -862,6 +692,7 @@ function AppContent({ onExit }) {
     setPage(target);
 
     if (
+      isWorkspaceRoute ||
       location.pathname === "/manager/createtask" ||
       location.pathname === "/employee/createtask"
     ) {
@@ -882,20 +713,13 @@ function AppContent({ onExit }) {
     setProfileMsg("");
 
     try {
-      const result = await uploadProfileImage(
-        me.employeeId,
-        file
-      );
+      const result = await uploadProfileImage(me.employeeId, file);
 
       setProfileMsg(
-        result.success
-          ? "Profile picture updated!"
-          : result.message
+        result.success ? "Profile picture updated!" : result.message
       );
     } catch (err) {
-      setProfileMsg(
-        err?.message || "Profile picture upload failed."
-      );
+      setProfileMsg(err?.message || "Profile picture upload failed.");
     } finally {
       setProfileBusy(false);
     }
@@ -903,8 +727,18 @@ function AppContent({ onExit }) {
     setTimeout(() => setProfileMsg(""), 4000);
   };
 
+  const handleBackFromTeam = () => {
+    if (isProjectRoute) {
+      setPage("projects");
+    } else {
+      setPage("groups");
+    }
+
+    navigate("/dashboard", { replace: true });
+  };
+
   return (
-    <Frame dim={current !== "dashboard" && current !== "home"}>
+    <Frame dim={isWorkspaceRoute || (current !== "dashboard" && current !== "home")}>
       <header className="sticky top-0 z-20 border-b border-[rgba(243,183,211,.12)] bg-[rgba(18,6,15,.82)] backdrop-blur-md">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 md:px-8">
           <Brand />
@@ -915,9 +749,7 @@ function AppContent({ onExit }) {
                 key={key}
                 type="button"
                 onClick={() => handleNavigate(key)}
-                className={`d-nav ${
-                  current === key ? "active" : ""
-                }`}
+                className={`d-nav ${current === key ? "active" : ""}`}
               >
                 <Icon size={17} className="shrink-0" />
                 <span>{label}</span>
@@ -953,9 +785,7 @@ function AppContent({ onExit }) {
               </p>
 
               {profileBusy && (
-                <p className="text-xs text-[#c4b5fd]">
-                  Uploading...
-                </p>
+                <p className="text-xs text-[#c4b5fd]">Uploading...</p>
               )}
 
               {profileMsg && (
@@ -973,28 +803,87 @@ function AppContent({ onExit }) {
                 title="Back to website"
               >
                 <Globe size={16} />
-                <span className="hidden lg:inline">
-                  Website
-                </span>
+                <span className="hidden lg:inline">Website</span>
               </button>
             )}
 
-            <button
-              type="button"
-              className="d-btn-ghost"
-              onClick={handleLogout}
-            >
+            <button type="button" className="d-btn-ghost" onClick={handleLogout}>
               <LogOut size={16} />
-              <span className="hidden sm:inline">
-                Logout
-              </span>
+              <span className="hidden sm:inline">Logout</span>
             </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
-        {current === "home" && (
+
+        {/* TASK GROUP AND GROUP PROJECT WORKSPACES */}
+
+        {isWorkspaceRoute && (
+          isTeamRoute ? (
+            groupsLoading ? (
+              <div className="d-panel p-8 text-center">
+                <p className="d-muted">Loading team dashboard...</p>
+              </div>
+            ) : selectedGroup ? (
+              <TeamDashboard
+                key={`team-${teamGroupId}`}
+                group={selectedGroup}
+                onBack={handleBackFromTeam}
+              />
+            ) : (
+              <div className="d-panel p-8 text-center">
+                <h2 className="serif text-3xl font-semibold">
+                  Team not found
+                </h2>
+
+                <p className="d-muted mt-2">
+                  This team may have been deleted or you may not have access.
+                </p>
+
+                <button
+                  type="button"
+                  className="d-btn mt-5"
+                  onClick={handleBackFromTeam}
+                >
+                  Back to Task Groups
+                </button>
+              </div>
+            )
+          ) : projectsLoading ? (
+            <div className="d-panel p-8 text-center">
+              <p className="d-muted">Loading Group Project...</p>
+            </div>
+          ) : selectedProject ? (
+            <TeamDashboard
+              key={`project-${projectId}`}
+              group={selectedProject}
+              onBack={handleBackFromTeam}
+            />
+          ) : (
+            <div className="d-panel p-8 text-center">
+              <h2 className="serif text-3xl font-semibold">
+                Project not found
+              </h2>
+
+              <p className="d-muted mt-2">
+                This Group Project may have been deleted or you may not have access.
+              </p>
+
+              <button
+                type="button"
+                className="d-btn mt-5"
+                onClick={handleBackFromTeam}
+              >
+                Back to Group Projects
+              </button>
+            </div>
+          )
+        )}
+
+        {/* HOME */}
+
+        {!isWorkspaceRoute && current === "home" && (
           <section className="d-panel p-6 md:p-10">
             <p className="text-xs tracking-[0.3em] text-[#d98aab]">
               PULSEWORKS-AI
@@ -1010,11 +899,15 @@ function AppContent({ onExit }) {
           </section>
         )}
 
-        {current === "dashboard" && (
+        {/* DASHBOARD */}
+
+        {!isWorkspaceRoute && current === "dashboard" && (
           <PulseDashboard onNavigate={handleNavigate} />
         )}
 
-        {current === "board" && (
+        {/* TASK BOARD */}
+
+        {!isWorkspaceRoute && current === "board" && (
           <TaskBoard
             selectedStatus={selectedStatus}
             onShowAll={() => setSelectedStatus("all")}
@@ -1022,19 +915,27 @@ function AppContent({ onExit }) {
           />
         )}
 
-        {current === "team" && role === "manager" && (
+        {/* ADD EMPLOYEE */}
+
+        {!isWorkspaceRoute && current === "team" && role === "manager" && (
           <TeamDirectory />
         )}
 
-        {current === "profile" && role === "employee" && (
+        {/* EMPLOYEE PROFILE */}
+
+        {!isWorkspaceRoute && current === "profile" && role === "employee" && (
           <EmployeeProfile />
         )}
 
-        {current === "groups" && (
+        {/* TASK GROUPS */}
+
+        {!isWorkspaceRoute && current === "groups" && (
           <TaskGroups />
         )}
 
-        {current === "projects" && (
+        {/* GROUP PROJECTS */}
+
+        {!isWorkspaceRoute && current === "projects" && (
           <GroupProjects />
         )}
       </main>

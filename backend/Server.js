@@ -1,4 +1,3 @@
-
 require("dotenv").config({
   path: require("path").join(__dirname, "upload", ".env"),
   override: false,
@@ -30,7 +29,6 @@ const notificationRoutes = require("./routes/notificationRoutes");
 const app = express();
 const server = http.createServer(app);
 
-// CORS CONFIGURATION
 const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
@@ -40,10 +38,10 @@ const allowedOrigins = [
   .filter(Boolean)
   .map((origin) => origin.trim().replace(/\/$/, ""));
 
+// CORS
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests without an Origin header.
       if (!origin) {
         return callback(null, true);
       }
@@ -55,11 +53,25 @@ app.use(
       }
 
       console.log("CORS blocked origin:", origin);
+
       return callback(new Error("Not allowed by CORS"));
     },
+
     credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+
+    methods: [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "OPTIONS",
+    ],
+
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+    ],
   })
 );
 
@@ -106,7 +118,10 @@ app.use((req, res, next) => {
   if (req.path.includes("/employees/login")) {
     console.log("Login request received");
     console.log("Origin:", req.headers.origin);
-    console.log("Cookies received:", Object.keys(req.cookies || {}));
+    console.log(
+      "Cookies received:",
+      Object.keys(req.cookies || {})
+    );
   }
 
   next();

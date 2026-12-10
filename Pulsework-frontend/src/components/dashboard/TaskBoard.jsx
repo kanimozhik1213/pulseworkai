@@ -1,244 +1,234 @@
-
 import { useState } from "react";
-import { Users, Plus, RefreshCw, Layers } from "lucide-react";
+import { LayoutGrid, List, Plus, Trash2, ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
 import { useApp } from "./AppContext";
+import { Avatar, PriorityBadge } from "./ui";
+import CreateTaskModal from "./CreateTaskModal";
+import { isOverdue, STATUS_LABEL } from "./data";
 
-export default function TaskGroups() {
-  const {
-    role,
-    me,
-    employees,
-    taskGroups,
-    groupsLoading,
-    groupsError,
-    createTaskGroup,
-    reloadTaskGroups,
-  } = useApp();
+const COLS = [
+  { key: "todo", label: "To-Do" },
+  { key: "inprogress", label: "In Progress" },
+  { key: "done", label: "Done" },
+];
 
-  const [name, setName] = useState("");
-  const [memberIds, setMemberIds] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+function TaskCard({ task }) {
+  const { employees, moveTask, deleteTask, toggleSubtask, canEdit, role } = useApp();
+  const owner = employees.find((e) => e.id === task.assignedTo);
+  const editable = canEdit(task);
+  const idx = COLS.findIndex((c) => c.key === task.status);
+  const overdue = isOverdue(task);
 
-  const toggleMember = (id) => {
-    setMemberIds((previous) =>
-      previous.includes(id)
-        ? previous.filter((item) => item !== id)
-        : [...previous, id]
-    );
-  };
+  return (
+    <div
+      className="d-card"
+      draggable={editable}
+      onDragStart={(e) => e.dataTransfer.setData("text/plain", task.id)}
+      style={{ cursor: editable ? "grab" : "default" }}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="text-[0.95rem] font-semibold leading-snug">{task.title}</h3>
+        <PriorityBadge priority={task.priority} />
+      </div>
 
-  const handleCreate = async (e) => {
+      {task.description && <p className="d-muted mt-1 text-xs">{task.description}</p>}
+
+      {task.tags?.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {task.tags.map((t) => <span key={t} className="d-tag">{t}</span>)}
+        </div>
+      )}
+
+      {task.subtasks?.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {task.subtasks.map((s) => (
+            <li key={s.id} className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={s.done}
+                disabled={!editable}
+                onChange={() => toggleSubtask(task.id, s.id)}
+                className="accent-[#ff4d9d]"
+              />
+              <span className={s.done ? "d-muted line-through" : ""}>{s.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-3 flex items-center justify-between text-xs">
+        <span className={`flex items-center gap-1 ${overdue ? "font-semibold text-[#fca5a5]" : "d-muted"}`}>
+          <CalendarDays size={13} />
+          {task.dueDate || "No date"}
+          {overdue && " (overdue)"}
+        </span>
+        <span className="flex items-center gap-1.5">
+          {owner ? <Avatar name={owner.name} size={22} /> : (
+            <span className="grid h-[22px] w-[22px] place-items-center rounded-full border border-dashed border-[#d98aab] text-[10px]">?</span>
+          )}
+          <span className="d-muted">{owner ? owner.name : "Unassigned"}</span>
+        </span>
+      </div>
+
+      {editable && (
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[rgba(243,183,211,.12)] pt-3">
+          <div className="flex gap-1.5">
+            <button
+              className="d-btn-ghost !px-2 !py-1 text-xs"
+              disabled={idx === 0}
+              onClick={() => moveTask(task.id, COLS[idx - 1].key)}
+              title="Move back"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <button
+              className="d-btn-ghost !px-3 !py-1 text-xs"
+              disabled={idx === COLS.length - 1}
+              onClick={() => moveTask(task.id, COLS[idx + 1].key)}
+            >
+              {idx < COLS.length - 1 ? `Move to ${COLS[idx + 1].label}` : "Completed"} <ChevronRight size={14} />
+            </button>
+          </div>
+          {role === "manager" && (
+            <button
+              className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
+              onClick={() => deleteTask(task.id)}
+              title="Delete task"
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function TaskBoard() {
+  const { role, employees, visibleTasks, moveTask, canEdit } = useApp();
+  const [mode, setMode] = useState("kanban");
+  const [creating, setCreating] = useState(false);
+  const [over, setOver] = useState(null);
+
+  const handleDrop = (e, status) => {
     e.preventDefault();
-    setMessage("");
-
-    if (!name.trim()) {
-      setMessage("Enter a group name.");
-      return;
-    }
-
-    if (memberIds.length < 2) {
-      setMessage("Select at least two employees.");
-      return;
-    }
-
-    setBusy(true);
-
-    const result = await createTaskGroup({
-      name,
-      memberIds,
-    });
-
-    setBusy(false);
-    setMessage(result.message);
-
-    if (result.success) {
-      setName("");
-      setMemberIds([]);
-    }
+    const id = e.dataTransfer.getData("text/plain");
+    const t = visibleTasks.find((x) => x.id === id);
+    if (t && canEdit(t)) moveTask(id, status);
+    setOver(null);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs tracking-[0.3em] text-[#d98aab]">
-            TEAM MANAGEMENT
-          </p>
-          <h1 className="serif mt-2 text-4xl font-semibold">
-            Task Groups
-          </h1>
-          <p className="d-muted mt-2">
-            Create and manage teams for collaborative tasks.
-          </p>
-        </div>
+        <p className="d-muted text-sm">
+          {role === "manager"
+            ? "Drag cards between columns or use the move buttons."
+            : "Showing only tasks assigned to you. Mark them complete when done."}
+        </p>
 
-        <button
-          type="button"
-          onClick={reloadTaskGroups}
-          className="d-btn-ghost"
-        >
-          <RefreshCw size={16} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="flex overflow-hidden rounded-full border border-[#d98aab]">
+            <button
+              onClick={() => setMode("kanban")}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-sm ${mode === "kanban" ? "bg-[#b8386d] text-white" : "text-[#f3b7d3]"}`}
+            >
+              <LayoutGrid size={15} /> Board
+            </button>
+            <button
+              onClick={() => setMode("list")}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-sm ${mode === "list" ? "bg-[#b8386d] text-white" : "text-[#f3b7d3]"}`}
+            >
+              <List size={15} /> List
+            </button>
+          </div>
+
+          {role === "manager" && (
+            <button className="d-btn" onClick={() => setCreating(true)}>
+              <Plus size={16} /> Quick Create
+            </button>
+          )}
+        </div>
       </div>
 
-      {role === "manager" && (
-        <form onSubmit={handleCreate} className="d-panel space-y-5 p-6">
-          <div className="flex items-center gap-3">
-            <div className="rounded-xl bg-pink-500/15 p-3">
-              <Plus className="text-pink-300" />
-            </div>
-            <div>
-              <h2 className="serif text-2xl font-semibold">
-                Create New Group
-              </h2>
-              <p className="d-muted text-sm">
-                Select employees to create a task group.
-              </p>
-            </div>
-          </div>
-
-          <div>
-            <label className="d-label">Group Name</label>
-            <input
-              className="d-field"
-              placeholder="Example: Development Team"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="d-label">
-              Select Employees ({memberIds.length} selected)
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {employees
-                .filter((employee) => employee.accountRole !== "manager")
-                .map((employee) => (
-                  <label
-                    key={employee.id}
-                    className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
-                      memberIds.includes(employee.id)
-                        ? "border-pink-400 bg-pink-500/10"
-                        : "border-pink-200/15 bg-black/20"
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={memberIds.includes(employee.id)}
-                      onChange={() => toggleMember(employee.id)}
-                      className="accent-pink-500"
-                    />
-
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">
-                        {employee.name}
-                      </p>
-                      <p className="d-muted text-xs">
-                        {employee.employeeId} · {employee.role}
-                      </p>
-                    </div>
-                  </label>
-                ))}
-            </div>
-          </div>
-
-          {message && (
-            <p className="text-sm text-pink-300">{message}</p>
-          )}
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="d-btn"
-          >
-            <Plus size={16} />
-            {busy ? "Creating..." : "Create Task Group"}
-          </button>
-        </form>
+      {visibleTasks.length === 0 && (
+        <div className="d-panel p-10 text-center">
+          <p className="serif text-2xl font-semibold">No tasks here yet</p>
+          <p className="d-muted mt-1 text-sm">
+            {role === "manager" ? "Click Quick Create to add the first task." : "Nothing is assigned to you right now."}
+          </p>
+        </div>
       )}
 
-      {groupsError && (
-        <p className="text-sm text-red-300">{groupsError}</p>
-      )}
-
-      <section>
-        <h2 className="serif mb-4 text-2xl font-semibold">
-          {role === "manager" ? "All Task Groups" : "My Groups"}
-        </h2>
-
-        {groupsLoading ? (
-          <p className="d-muted">Loading task groups...</p>
-        ) : taskGroups.length === 0 ? (
-          <div className="d-panel p-8 text-center">
-            <Layers size={35} className="mx-auto mb-3 text-pink-300" />
-            <p className="font-semibold">No task groups found</p>
-            <p className="d-muted mt-2 text-sm">
-              {role === "manager"
-                ? "Create your first task group above."
-                : "You are not assigned to a task group yet."}
-            </p>
-          </div>
-        ) : (
-          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {taskGroups.map((group) => (
-              <div key={group.id} className="d-panel p-5">
-                <div className="flex items-center gap-3">
-                  <div className="rounded-xl bg-purple-500/20 p-3">
-                    <Users className="text-purple-300" />
-                  </div>
-
-                  <div className="min-w-0">
-                    <h3 className="truncate text-lg font-semibold">
-                      {group.name}
-                    </h3>
-                    <p className="d-muted text-xs">
-                      {group.members?.length || 0} members
-                    </p>
-                  </div>
+      {visibleTasks.length > 0 && mode === "kanban" && (
+        <div className="grid gap-4 lg:grid-cols-3">
+          {COLS.map((col) => {
+            const items = visibleTasks.filter((t) => t.status === col.key);
+            return (
+              <div
+                key={col.key}
+                className={`d-col ${over === col.key ? "over" : ""}`}
+                onDragOver={(e) => { e.preventDefault(); setOver(col.key); }}
+                onDragLeave={() => setOver(null)}
+                onDrop={(e) => handleDrop(e, col.key)}
+              >
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="serif text-xl font-semibold">{col.label}</h2>
+                  <span className="d-tag">{items.length}</span>
                 </div>
-
-                <div className="mt-5 space-y-3">
-                  <p className="d-label">Group Members</p>
-
-                  {(group.members || []).map((member, index) => {
-                    const memberId =
-                      typeof member === "object"
-                        ? member._id || member.id
-                        : member;
-
-                    const employee = employees.find(
-                      (item) => String(item.id) === String(memberId)
-                    );
-
-                    const memberName =
-                      typeof member === "object"
-                        ? member.name
-                        : employee?.name;
-
-                    return (
-                      <div
-                        key={memberId || index}
-                        className="flex items-center justify-between rounded-lg bg-black/20 px-3 py-2"
-                      >
-                        <span className="text-sm">
-                          {memberName || "Group member"}
-                        </span>
-                        {String(memberId) === String(me?.id) && (
-                          <span className="d-tag">You</span>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div className="space-y-3">
+                  {items.map((t) => <TaskCard key={t.id} task={t} />)}
+                  {items.length === 0 && (
+                    <p className="d-muted py-8 text-center text-sm">Drop a task here</p>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
+            );
+          })}
+        </div>
+      )}
+
+      {visibleTasks.length > 0 && mode === "list" && (
+        <div className="d-panel overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="d-muted text-xs uppercase tracking-widest">
+              <tr>
+                <th className="p-4">Task</th>
+                <th className="p-4">Assignee</th>
+                <th className="p-4">Priority</th>
+                <th className="p-4">Due</th>
+                <th className="p-4">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleTasks.map((t) => {
+                const owner = employees.find((e) => e.id === t.assignedTo);
+                return (
+                  <tr key={t.id} className="border-t border-[rgba(243,183,211,.1)]">
+                    <td className="p-4 font-medium">{t.title}</td>
+                    <td className="p-4">{owner ? owner.name : <span className="d-muted">Unassigned</span>}</td>
+                    <td className="p-4"><PriorityBadge priority={t.priority} /></td>
+                    <td className={`p-4 ${isOverdue(t) ? "font-semibold text-[#fca5a5]" : ""}`}>{t.dueDate || "-"}</td>
+                    <td className="p-4">
+                      <select
+                        className="d-field !w-auto"
+                        value={t.status}
+                        disabled={!canEdit(t)}
+                        onChange={(e) => moveTask(t.id, e.target.value)}
+                      >
+                        {Object.entries(STATUS_LABEL).map(([k, v]) => (
+                          <option key={k} value={k}>{v}</option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {creating && <CreateTaskModal onClose={() => setCreating(false)} />}
     </div>
   );
 }

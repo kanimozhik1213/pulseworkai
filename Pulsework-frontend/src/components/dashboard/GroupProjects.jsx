@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Plus,
   CheckCircle2,
+  ArrowRight,
 } from "lucide-react";
 
 import { useApp } from "./AppContext";
@@ -130,9 +131,7 @@ export default function GroupProjects() {
       setDueDate("");
       setSelectedGroupId("");
 
-      setSuccess(
-        "Group Project created successfully!"
-      );
+      setSuccess("Group Project created successfully!");
 
       if (reloadGroupProjects) {
         await reloadGroupProjects();
@@ -211,6 +210,18 @@ export default function GroupProjects() {
       .replace(/^./, (letter) => letter.toUpperCase());
   };
 
+  // OPEN PROJECT WORKSPACE
+  const openProject = (project) => {
+    const projectId = getProjectId(project);
+
+    if (!projectId) {
+      console.error("Project ID is missing:", project);
+      return;
+    }
+
+    window.location.href = `/project/${projectId}`;
+  };
+
   return (
     <div className="space-y-6">
 
@@ -262,8 +273,6 @@ export default function GroupProjects() {
             </h3>
           </div>
 
-          {/* PROJECT NAME */}
-
           <div>
             <label className="mb-2 block text-sm font-medium text-white/70">
               Project Name
@@ -282,8 +291,6 @@ export default function GroupProjects() {
             />
           </div>
 
-          {/* DESCRIPTION */}
-
           <div>
             <label className="mb-2 block text-sm font-medium text-white/70">
               Description
@@ -299,8 +306,6 @@ export default function GroupProjects() {
               className="w-full resize-y rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-white outline-none transition placeholder:text-white/30 focus:border-fuchsia-400"
             />
           </div>
-
-          {/* AVAILABLE TEAMS */}
 
           <div>
             <label className="mb-2 block text-sm font-medium text-white/70">
@@ -335,8 +340,6 @@ export default function GroupProjects() {
               </p>
             )}
 
-            {/* SELECTED GROUP INFORMATION */}
-
             {selectedGroup && (
               <div className="mt-3 rounded-xl border border-fuchsia-400/20 bg-fuchsia-500/10 p-4">
                 <div className="flex items-center gap-2 text-fuchsia-200">
@@ -355,8 +358,6 @@ export default function GroupProjects() {
             )}
           </div>
 
-          {/* DUE DATE */}
-
           <div>
             <label className="mb-2 block text-sm font-medium text-white/70">
               Due Date
@@ -373,15 +374,11 @@ export default function GroupProjects() {
             />
           </div>
 
-          {/* ERROR */}
-
           {error && (
             <div className="rounded-xl border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-300">
               {error}
             </div>
           )}
-
-          {/* SUCCESS */}
 
           {success && (
             <div className="flex items-center gap-2 rounded-xl border border-green-400/20 bg-green-500/10 p-3 text-sm text-green-300">
@@ -390,14 +387,9 @@ export default function GroupProjects() {
             </div>
           )}
 
-          {/* SUBMIT */}
-
           <button
             type="submit"
-            disabled={
-              saving ||
-              availableGroups.length === 0
-            }
+            disabled={saving || availableGroups.length === 0}
             className="flex items-center justify-center gap-2 rounded-xl bg-fuchsia-600 px-6 py-3 font-semibold text-white transition hover:bg-fuchsia-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving ? (
@@ -448,20 +440,15 @@ export default function GroupProjects() {
             size={25}
             className="mx-auto mb-3 animate-spin"
           />
-
           Loading Group Projects...
         </div>
       ) : (
         <>
-          {/* PROJECT ERROR */}
-
           {projectsError && (
             <div className="rounded-xl bg-red-500/10 p-3 text-sm text-red-300">
               {String(projectsError)}
             </div>
           )}
-
-          {/* EMPTY STATE */}
 
           {groupProjects.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/15 p-10 text-center">
@@ -481,22 +468,19 @@ export default function GroupProjects() {
               </p>
             </div>
           ) : (
-            /* PROJECT CARDS */
-
             <div className="grid gap-5 md:grid-cols-2">
               {groupProjects.map((project) => {
                 const progress = Math.max(
                   0,
-                  Math.min(
-                    100,
-                    Number(project.progress || 0)
-                  )
+                  Math.min(100, Number(project.progress || 0))
                 );
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={getProjectId(project)}
-                    className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 transition hover:border-fuchsia-400/30"
+                    onClick={() => openProject(project)}
+                    className="w-full rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-left transition hover:-translate-y-1 hover:border-fuchsia-400/50 hover:bg-fuchsia-500/[0.06] focus:outline-none focus:ring-2 focus:ring-fuchsia-400/50"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
@@ -532,8 +516,6 @@ export default function GroupProjects() {
                         "No project description provided."}
                     </p>
 
-                    {/* PROGRESS */}
-
                     <div className="mt-5">
                       <div className="mb-2 flex items-center justify-between text-xs">
                         <span className="text-white/60">
@@ -554,8 +536,6 @@ export default function GroupProjects() {
                         />
                       </div>
                     </div>
-
-                    {/* PROJECT DETAILS */}
 
                     <div className="mt-5 flex flex-wrap gap-4 border-t border-white/10 pt-4 text-xs text-white/60">
                       <span className="flex items-center gap-2">
@@ -579,7 +559,12 @@ export default function GroupProjects() {
                           : "Manager"}
                       </p>
                     )}
-                  </div>
+
+                    <div className="mt-4 flex items-center justify-end gap-2 border-t border-white/10 pt-4 text-sm font-semibold text-fuchsia-300">
+                      Open Project Workspace
+                      <ArrowRight size={17} />
+                    </div>
+                  </button>
                 );
               })}
             </div>

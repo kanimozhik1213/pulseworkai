@@ -2,13 +2,19 @@ const express = require("express");
 const router = express.Router();
 
 const { protect } = require("../middleware/authMiddleware");
-const controller = require("../controller/notificationController");
+
+const notificationController = require(
+  "../controller/notificationController"
+);
 
 router.use(protect);
 
-router.get("/", controller.getMyNotifications);
-router.patch("/read-all", controller.markAllRead); // keep above /:id/read
-router.patch("/:id/read", controller.markRead);
-router.delete("/", controller.clearAll);
+router.get("/", notificationController.getMyNotifications);
+
+router.patch("/read-all", notificationController.markAllRead);
+
+router.patch("/:id/read", notificationController.markRead);
+
+router.delete("/", notificationController.clearAll);
 
 module.exports = router;

@@ -7,21 +7,23 @@ const projectController = require("../controller/projectController");
 
 router.use(protect);
 
-// Employee directory
+// Project employees
 router.get("/employees", projectController.getProjectEmployees);
 
-// Project listing and details
+// Project CRUD
 router.get("/", projectController.getProjects);
 router.get("/:id", projectController.getProjectById);
 
-// ONLY MANAGERS can create projects
-router.post("/", managerOnly, projectController.createProject);
+router.post(
+  "/",
+  managerOnly,
+  projectController.createProject
+);
 
-// Permissions checked inside the controller
 router.put("/:id", projectController.updateProject);
 router.delete("/:id", projectController.deleteProject);
 
-// Manager-only milestone management
+// Project milestones
 router.post(
   "/:id/milestones",
   managerOnly,
@@ -34,12 +36,24 @@ router.delete(
   projectController.removeMilestone
 );
 
-// Project members and managers
 router.patch(
   "/:id/milestones/:milestoneId",
   projectController.toggleMilestone
 );
 
+// Project status
 router.patch("/:id/status", projectController.updateStatus);
+
+// Project team tasks
+router.post(
+  "/:id/tasks",
+  managerOnly,
+  projectController.createTeamTask
+);
+
+router.patch(
+  "/:id/tasks/:taskId/status",
+  projectController.updateTeamTaskStatus
+);
 
 module.exports = router;

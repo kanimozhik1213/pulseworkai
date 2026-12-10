@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useNavigate } from "react-router-dom";
 import api from "../../config/api";
 
 const MANAGER_ALIAS = "manager";
@@ -219,6 +220,8 @@ const loginStyles = `
 `;
 
 function LoginForm({ onRegister, onSuccess }) {
+  const navigate = useNavigate();
+
   const [loginError, setLoginError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -228,9 +231,15 @@ function LoginForm({ onRegister, onSuccess }) {
     formState: { errors },
   } = useForm({
     resolver: zodResolver(loginSchema),
+    defaultValues: {
+      employeeId: "",
+      password: "",
+    },
   });
 
   const onSubmit = async (data) => {
+    if (loading) return;
+
     setLoginError("");
     setLoading(true);
 
@@ -255,14 +264,16 @@ function LoginForm({ onRegister, onSuccess }) {
       if (onSuccess) {
         onSuccess(response.data.employee);
       } else {
-        window.location.assign("/dashboard");
+        navigate("/dashboard", { replace: true });
       }
     } catch (error) {
       setLoginError(
         error.response?.data?.message ||
-          (error.request
-            ? "Cannot reach the server. Try again."
-            : "Unable to login. Please try again.")
+          (error.code === "ECONNABORTED"
+            ? "Server is taking too long. Please try again."
+            : error.request
+              ? "Cannot reach the server. Please try again."
+              : "Unable to login. Please try again.")
       );
     } finally {
       setLoading(false);
@@ -284,7 +295,10 @@ function LoginForm({ onRegister, onSuccess }) {
           Login to your PulseWorks-AI account.
         </p>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="login-form">
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          className="login-form"
+        >
           <div className="login-group">
             <label className="login-label" htmlFor="login-employee-id">
               Employee ID

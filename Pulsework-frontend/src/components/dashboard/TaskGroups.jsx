@@ -1,24 +1,36 @@
 
 import { useState } from "react";
-import { Users, Plus, RefreshCw, Layers } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import {
+  Users,
+  Plus,
+  RefreshCw,
+  Layers,
+  ArrowUpRight,
+} from "lucide-react";
 import { useApp } from "./AppContext";
 
 export default function TaskGroups() {
   const {
     role,
     me,
-    employees,
-    taskGroups,
+    employees = [],
+    taskGroups = [],
     groupsLoading,
     groupsError,
     createTaskGroup,
     reloadTaskGroups,
   } = useApp();
 
+  const navigate = useNavigate();
+
   const [name, setName] = useState("");
   const [memberIds, setMemberIds] = useState([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+
+  const getEmployeeId = (employee) =>
+    String(employee?._id || employee?.id || "");
 
   const toggleMember = (id) => {
     setMemberIds((previous) =>
@@ -26,6 +38,7 @@ export default function TaskGroups() {
         ? previous.filter((item) => item !== id)
         : [...previous, id]
     );
+    setMessage("");
   };
 
   const handleCreate = async (e) => {
@@ -33,7 +46,7 @@ export default function TaskGroups() {
     setMessage("");
 
     if (!name.trim()) {
-      setMessage("Enter a group name.");
+      setMessage("Please enter a group name.");
       return;
     }
 
@@ -46,21 +59,44 @@ export default function TaskGroups() {
 
     try {
       const result = await createTaskGroup({
-        name,
+        name: name.trim(),
         memberIds,
       });
 
-      setMessage(result.message);
-
-      if (result.success) {
+      if (result?.success) {
+        setMessage("Task group created successfully!");
         setName("");
         setMemberIds([]);
+        await reloadTaskGroups();
+      } else {
+        setMessage(
+          result?.message || "Unable to create task group."
+        );
       }
-    } catch {
-      setMessage("Unable to create task group. Please try again.");
+    } catch (error) {
+      setMessage(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to create task group."
+      );
     } finally {
       setBusy(false);
     }
+  };
+
+  const availableEmployees = employees.filter(
+    (employee) => employee.accountRole !== "manager"
+  );
+
+  const openTeamDashboard = (group) => {
+    const groupId = group?._id || group?.id;
+
+    if (!groupId) {
+      setMessage("Unable to open this team. Team ID is missing.");
+      return;
+    }
+
+    navigate(`/team/${groupId}`);
   };
 
   return (
@@ -76,7 +112,7 @@ export default function TaskGroups() {
           </h1>
 
           <p className="d-muted mt-2">
-            Create and manage teams for collaborative tasks.
+            Create teams and open their collaborative dashboards.
           </p>
         </div>
 
@@ -84,14 +120,21 @@ export default function TaskGroups() {
           type="button"
           onClick={reloadTaskGroups}
           className="d-btn-ghost"
+          disabled={groupsLoading}
         >
-          <RefreshCw size={16} />
+          <RefreshCw
+            size={16}
+            className={groupsLoading ? "animate-spin" : ""}
+          />
           Refresh
         </button>
       </div>
 
       {role === "manager" && (
-        <form onSubmit={handleCreate} className="d-panel space-y-5 p-6">
+        <form
+          onSubmit={handleCreate}
+          className="d-panel space-y-5 p-6"
+        >
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-pink-500/15 p-3">
               <Plus className="text-pink-300" />
@@ -101,21 +144,20 @@ export default function TaskGroups() {
               <h2 className="serif text-2xl font-semibold">
                 Create New Group
               </h2>
-
               <p className="d-muted text-sm">
-                Select employees to create a task group.
+                Select employees to create a collaborative team.
               </p>
             </div>
           </div>
 
           <div>
             <label className="d-label">Group Name</label>
-
             <input
               className="d-field"
               placeholder="Example: Development Team"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              required
             />
           </div>
 
@@ -124,47 +166,63 @@ export default function TaskGroups() {
               Select Employees ({memberIds.length} selected)
             </label>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {employees
-                .filter((employee) => employee.accountRole !== "manager")
-                .map((employee) => (
-                  <label
-                    key={employee.id}
-                    className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
-                      memberIds.includes(employee.id)
-                        ? "border-pink-400 bg-pink-500/10"
-                        : "border-pink-200/15 bg-black/20"
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={memberIds.includes(employee.id)}
-                      onChange={() => toggleMember(employee.id)}
-                      className="accent-pink-500"
-                    />
+            {availableEmployees.length === 0 ? (
+              <p className="d-muted mt-3 text-sm">
+                No employees available.
+              </p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {availableEmployees.map((employee) => {
+                  const id = getEmployeeId(employee);
+                  const isSelected = memberIds.includes(id);
 
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">
-                        {employee.name}
-                      </p>
+                  return (
+                    <label
+                      key={id}
+                      className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
+                        isSelected
+                          ? "border-pink-400 bg-pink-500/10"
+                          : "border-pink-200/15 bg-black/20 hover:border-pink-300/50"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleMember(id)}
+                        className="h-4 w-4 accent-pink-500"
+                      />
 
-                      <p className="d-muted text-xs">
-                        {employee.employeeId} · {employee.role}
-                      </p>
-                    </div>
-                  </label>
-                ))}
-            </div>
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold">
+                          {employee.name}
+                        </p>
+                        <p className="d-muted text-xs">
+                          {employee.employeeId} · {employee.role}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {message && (
-            <p className="text-sm text-pink-300">{message}</p>
+            <p
+              className={`text-sm ${
+                message.includes("successfully")
+                  ? "text-green-300"
+                  : "text-pink-300"
+              }`}
+            >
+              {message}
+            </p>
           )}
 
           <button
             type="submit"
-            disabled={busy}
-            className="d-btn"
+            disabled={busy || memberIds.length < 2 || !name.trim()}
+            className="d-btn disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus size={16} />
             {busy ? "Creating..." : "Create Task Group"}
@@ -177,18 +235,24 @@ export default function TaskGroups() {
       )}
 
       <section>
-        <h2 className="serif mb-4 text-2xl font-semibold">
-          {role === "manager" ? "All Task Groups" : "My Groups"}
-        </h2>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="serif text-2xl font-semibold">
+            {role === "manager" ? "All Task Groups" : "My Groups"}
+          </h2>
+          <span className="d-muted text-sm">
+            {taskGroups.length} teams
+          </span>
+        </div>
 
         {groupsLoading ? (
           <p className="d-muted">Loading task groups...</p>
         ) : taskGroups.length === 0 ? (
           <div className="d-panel p-8 text-center">
-            <Layers size={35} className="mx-auto mb-3 text-pink-300" />
-
+            <Layers
+              size={35}
+              className="mx-auto mb-3 text-pink-300"
+            />
             <p className="font-semibold">No task groups found</p>
-
             <p className="d-muted mt-2 text-sm">
               {role === "manager"
                 ? "Create your first task group above."
@@ -197,60 +261,85 @@ export default function TaskGroups() {
           </div>
         ) : (
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {taskGroups.map((group) => (
-              <div key={group.id} className="d-panel p-5">
-                <div className="flex items-center gap-3">
-                  <div className="rounded-xl bg-purple-500/20 p-3">
-                    <Users className="text-purple-300" />
+            {taskGroups.map((group) => {
+              const groupId = String(group._id || group.id || "");
+              const members = group.members || [];
+              const currentUserId = String(
+                me?._id || me?.id || ""
+              );
+
+              return (
+                <button
+                  type="button"
+                  key={groupId}
+                  onClick={() => openTeamDashboard(group)}
+                  className="d-panel group w-full p-5 text-left transition hover:-translate-y-1 hover:border-pink-400/50"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="rounded-xl bg-purple-500/20 p-3">
+                        <Users className="text-purple-300" />
+                      </div>
+
+                      <div className="min-w-0">
+                        <h3 className="truncate text-lg font-semibold">
+                          {group.name}
+                        </h3>
+                        <p className="d-muted text-xs">
+                          {members.length} members
+                        </p>
+                      </div>
+                    </div>
+
+                    <ArrowUpRight
+                      size={19}
+                      className="shrink-0 text-pink-300 transition group-hover:translate-x-1 group-hover:-translate-y-1"
+                    />
                   </div>
 
-                  <div className="min-w-0">
-                    <h3 className="truncate text-lg font-semibold">
-                      {group.name}
-                    </h3>
+                  <div className="mt-5 space-y-2">
+                    <p className="d-label">Group Members</p>
 
-                    <p className="d-muted text-xs">
-                      {group.members?.length || 0} members
+                    {members.map((member, index) => {
+                      const memberId =
+                        typeof member === "object"
+                          ? String(member._id || member.id || "")
+                          : String(member);
+
+                      const employee = employees.find(
+                        (item) => getEmployeeId(item) === memberId
+                      );
+
+                      const memberName =
+                        typeof member === "object"
+                          ? member.name || employee?.name
+                          : employee?.name;
+
+                      return (
+                        <div
+                          key={memberId || index}
+                          className="flex items-center justify-between rounded-lg bg-black/20 px-3 py-2"
+                        >
+                          <span className="text-sm">
+                            {memberName || "Group member"}
+                          </span>
+
+                          {memberId === currentUserId && (
+                            <span className="d-tag">You</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-5 border-t border-white/10 pt-3">
+                    <p className="text-sm text-pink-300">
+                      Open Team Dashboard →
                     </p>
                   </div>
-                </div>
-
-                <div className="mt-5 space-y-3">
-                  <p className="d-label">Group Members</p>
-
-                  {(group.members || []).map((member, index) => {
-                    const memberId =
-                      typeof member === "object"
-                        ? member._id || member.id
-                        : member;
-
-                    const employee = employees.find(
-                      (item) => String(item.id) === String(memberId)
-                    );
-
-                    const memberName =
-                      typeof member === "object"
-                        ? member.name
-                        : employee?.name;
-
-                    return (
-                      <div
-                        key={memberId || index}
-                        className="flex items-center justify-between rounded-lg bg-black/20 px-3 py-2"
-                      >
-                        <span className="text-sm">
-                          {memberName || "Group member"}
-                        </span>
-
-                        {String(memberId) === String(me?.id) && (
-                          <span className="d-tag">You</span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
