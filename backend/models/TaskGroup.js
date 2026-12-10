@@ -4,7 +4,7 @@ const taskGroupSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: true,
+      required: [true, "Group name is required"],
       trim: true,
       maxlength: 60,
     },
@@ -23,9 +23,15 @@ const taskGroupSchema = new mongoose.Schema(
       required: true,
     },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+  }
 );
 
 taskGroupSchema.index({ members: 1 });
 
-module.exports = mongoose.model("TaskGroup", taskGroupSchema);
+const TaskGroup =
+  mongoose.models.TaskGroup ||
+  mongoose.model("TaskGroup", taskGroupSchema);
+
+module.exports = TaskGroup;

@@ -1,14 +1,14 @@
-
 const mongoose = require("mongoose");
+
 const TaskGroup = require("../models/TaskGroup");
 const Employee = require("../models/Employee");
+const Task = require("../models/Task");
 
 const isManager = (user) =>
   user?.accountRole === "manager" ||
   user?.role?.toLowerCase() === "manager";
 
-const getUserId = (user) =>
-  user?._id || user?.id;
+const getUserId = (user) => user?._id || user?.id;
 
 exports.getTaskGroups = async (req, res) => {
   try {
@@ -21,9 +21,7 @@ exports.getTaskGroups = async (req, res) => {
       });
     }
 
-    const filter = isManager(req.user)
-      ? {}
-      : { members: userId };
+    const filter = isManager(req.user) ? {} : { members: userId };
 
     const groups = await TaskGroup.find(filter)
       .populate("members", "name employeeId role profileImage")
@@ -57,6 +55,13 @@ exports.createTaskGroup = async (req, res) => {
       });
     }
 
+    if (!isManager(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only managers can create task groups",
+      });
+    }
+
     if (!name || !name.trim()) {
       return res.status(400).json({
         success: false,
@@ -78,17 +83,13 @@ exports.createTaskGroup = async (req, res) => {
       });
     }
 
-    const uniqueMembers = [...new Set([
-      ...members.map(String),
-      String(creatorId),
-    ])];
+    const uniqueMembers = [...new Set(members.map(String))];
 
     const employees = await Employee.find({
       _id: { $in: uniqueMembers },
       accountRole: "employee",
     }).select("_id");
 
-    // Only employee accounts may be group members.
     if (employees.length !== uniqueMembers.length) {
       return res.status(400).json({
         success: false,
@@ -150,9 +151,6 @@ exports.deleteTaskGroup = async (req, res) => {
         message: "You cannot delete this group",
       });
     }
-
-    // Prevent deleting a group that still has assigned tasks.
-    const Task = require("../models/Task");
 
     const assignedTasks = await Task.exists({
       assignedGroup: group._id,
