@@ -54,7 +54,7 @@ const formatEmployee = (employee) => ({
   createdAt: employee.createdAt,
 });
 
-/* ---------- group helper ---------- */
+/* ---------- ID helper ---------- */
 
 const getId = (value) => {
   if (!value) return null;
@@ -66,11 +66,13 @@ const getId = (value) => {
   return value;
 };
 
+/* ---------- group helper ---------- */
+
 const formatGroup = (group) => ({
   ...group,
   id: group._id || group.id,
   members: (group.members || []).map((member) => {
-    if (typeof member === "object") {
+    if (typeof member === "object" && member !== null) {
       return formatEmployee(member);
     }
 
@@ -83,6 +85,30 @@ const groupHasEmployee = (group, employeeId) =>
   (group?.members || []).some(
     (member) => String(getId(member)) === String(employeeId)
   );
+
+/* ---------- project helper ---------- */
+
+const formatProject = (project) => ({
+  ...project,
+  id: String(project._id || project.id || ""),
+  members: (project.members || []).map((member) => {
+    if (typeof member === "object" && member !== null) {
+      return formatEmployee(member);
+    }
+
+    return member;
+  }),
+  createdBy: getId(project.createdBy),
+  milestones: (project.milestones || []).map((milestone) => ({
+    ...milestone,
+    id: milestone._id || milestone.id,
+  })),
+  teamTasks: (project.teamTasks || []).map((task) => ({
+    ...task,
+    id: task._id || task.id,
+    assignedTo: getId(task.assignedTo),
+  })),
+});
 
 /* ---------- task helper ---------- */
 
@@ -131,7 +157,7 @@ const apiMessage = (error, fallback) =>
   error.response?.data?.message ||
   (error.request
     ? "Cannot reach the server. Check that the backend is running."
-    : fallback);
+    : error.message || fallback);
 
 /* ---------- skills helper ---------- */
 
@@ -198,6 +224,7 @@ export function AppProvider({ children }) {
         });
 
         setAuthLoading(false);
+        setEmployeesLoading(false);
         return;
       }
 
@@ -249,6 +276,7 @@ export function AppProvider({ children }) {
       } finally {
         if (active) {
           setAuthLoading(false);
+          setEmployeesLoading(false);
         }
       }
     };
@@ -264,7 +292,7 @@ export function AppProvider({ children }) {
 
   const rawMe =
     allEmployees.find(
-      (employee) => employee.id === session.meId
+      (employee) => String(employee.id) === String(session.meId)
     ) || null;
 
   const role =
@@ -371,97 +399,92 @@ export function AppProvider({ children }) {
     }
   }, [session.role, session.meId]);
 
-  
+  /* ---------- create task group ---------- */
 
-  
-/* ---------- create task group ---------- */
+  const createTaskGroup = async (data) => {
+    if (role !== "manager") {
+      return {
+        success: false,
+        message: "Only the manager can create task groups.",
+      };
+    }
 
-const createTaskGroup = async (data) => {
-  if (role !== "manager") {
-    return {
-      success: false,
-      message: "Only the manager can create task groups.",
-    };
-  }
+    const name = String(data?.name || "").trim();
 
-  const name = String(data?.name || "").trim();
-
-  // Convert selected IDs into unique strings.
-  const memberIds = [
-    ...new Set(
-      (Array.isArray(data?.memberIds) ? data.memberIds : [])
-        .filter(Boolean)
-        .map((id) => String(id).trim())
-    ),
-  ];
-
-  if (!name) {
-    return {
-      success: false,
-      message: "Enter a group name.",
-    };
-  }
-
-  if (memberIds.length < 2) {
-    return {
-      success: false,
-      message: "Select at least two employees.",
-    };
-  }
-
-  // Validate that all selected IDs belong to employees.
-  const validEmployeeIds = allEmployees
-    .filter((employee) => employee.accountRole !== "manager")
-    .map((employee) => String(employee.id));
-
-  const invalidIds = memberIds.filter(
-    (id) => !validEmployeeIds.includes(id)
-  );
-
-  if (invalidIds.length > 0) {
-    return {
-      success: false,
-      message: "Some selected employees could not be identified. Refresh and select again.",
-    };
-  }
-
-  try {
-    const response = await api.post("/task-groups", {
-      name,
-      memberIds,
-    });
-
-    const groupData = response.data.group || response.data;
-
-    const savedGroup = formatGroup(groupData);
-
-    setTaskGroups((previous) => [
-      savedGroup,
-      ...previous.filter(
-        (group) => String(group.id) !== String(savedGroup.id)
+    const memberIds = [
+      ...new Set(
+        (Array.isArray(data?.memberIds) ? data.memberIds : [])
+          .filter(Boolean)
+          .map((id) => String(id).trim())
       ),
-    ]);
+    ];
 
-    return {
-      success: true,
-      group: savedGroup,
-      message: "Task group created successfully.",
-    };
-  } catch (error) {
-    return {
-      success: false,
-      message: apiMessage(
-        error,
-        "Unable to create task group."
-      ),
-    };
-  }
-};
+    if (!name) {
+      return {
+        success: false,
+        message: "Enter a group name.",
+      };
+    }
+
+    if (memberIds.length < 2) {
+      return {
+        success: false,
+        message: "Select at least two employees.",
+      };
+    }
+
+    const validEmployeeIds = allEmployees
+      .filter((employee) => employee.accountRole !== "manager")
+      .map((employee) => String(employee.id));
+
+    const invalidIds = memberIds.filter(
+      (id) => !validEmployeeIds.includes(id)
+    );
+
+    if (invalidIds.length > 0) {
+      return {
+        success: false,
+        message:
+          "Some selected employees could not be identified. Refresh and select again.",
+      };
+    }
+
+    try {
+      const response = await api.post("/task-groups", {
+        name,
+        memberIds,
+      });
+
+      const groupData = response.data.group || response.data;
+      const savedGroup = formatGroup(groupData);
+
+      setTaskGroups((previous) => [
+        savedGroup,
+        ...previous.filter(
+          (group) => String(group.id) !== String(savedGroup.id)
+        ),
+      ]);
+
+      return {
+        success: true,
+        group: savedGroup,
+        message: "Task group created successfully.",
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(
+          error,
+          "Unable to create task group."
+        ),
+      };
+    }
+  };
 
   /* ---------- load group projects ---------- */
 
   const loadGroupProjects = useCallback(async () => {
-    if (!session.meId || !session.role) return;
+    if (!session.meId || !session.role) return [];
 
     setProjectsLoading(true);
 
@@ -472,19 +495,88 @@ const createTaskGroup = async (data) => {
         response.data.projects ||
         (Array.isArray(response.data) ? response.data : []);
 
-      setGroupProjects(
-        projects.filter((project) => project.type === "group")
-      );
+      const formattedProjects = projects
+        .filter((project) => project.type === "group")
+        .map(formatProject);
 
+      setGroupProjects(formattedProjects);
       setProjectsError("");
+
+      return formattedProjects;
     } catch (error) {
       setProjectsError(
         apiMessage(error, "Unable to load group projects.")
       );
+
+      return [];
     } finally {
       setProjectsLoading(false);
     }
   }, [session.role, session.meId]);
+
+  /* ---------- get one group project directly by ID ---------- */
+
+  const getGroupProjectById = useCallback(
+    async (projectId) => {
+      if (!session.meId || !session.role || !projectId) {
+        return {
+          success: false,
+          message: "Invalid project request.",
+        };
+      }
+
+      try {
+        const response = await api.get(
+          `/projects/${encodeURIComponent(projectId)}`
+        );
+
+        const projectData =
+          response.data.project || response.data;
+
+        if (
+          !projectData ||
+          !(projectData._id || projectData.id)
+        ) {
+          return {
+            success: false,
+            message: "The server did not return project details.",
+          };
+        }
+
+        const project = formatProject(projectData);
+
+        if (project.type !== "group") {
+          return {
+            success: false,
+            message: "This is not a group project.",
+          };
+        }
+
+        setGroupProjects((previous) => [
+          project,
+          ...previous.filter(
+            (item) => String(item.id) !== String(project.id)
+          ),
+        ]);
+
+        setProjectsError("");
+
+        return {
+          success: true,
+          project,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          message: apiMessage(
+            error,
+            "Unable to load this group project."
+          ),
+        };
+      }
+    },
+    [session.meId, session.role]
+  );
 
   /* ---------- load employees for project member selection ---------- */
 
@@ -529,9 +621,9 @@ const createTaskGroup = async (data) => {
       };
     }
 
-    const name = String(data.name || "").trim();
-    const description = String(data.description || "").trim();
-    const taskGroupId = String(data.taskGroupId || "").trim();
+    const name = String(data?.name || "").trim();
+    const description = String(data?.description || "").trim();
+    const taskGroupId = String(data?.taskGroupId || "").trim();
 
     if (!name) {
       return {
@@ -558,26 +650,53 @@ const createTaskGroup = async (data) => {
       };
     }
 
+    const memberIds = [
+      ...new Set(
+        (Array.isArray(data.memberIds) ? data.memberIds : [])
+          .map(getId)
+          .filter(Boolean)
+          .map(String)
+      ),
+    ];
+
+    if (memberIds.length < 2) {
+      return {
+        success: false,
+        message:
+          "The selected task group must contain at least two employees.",
+      };
+    }
+
     try {
       const response = await api.post("/projects", {
         name,
         description,
         type: "group",
         taskGroupId,
+        memberIds,
         dueDate: data.dueDate || null,
       });
 
-      const savedProject =
+      const projectData =
         response.data.project || response.data;
+
+      if (!(projectData?._id || projectData?.id)) {
+        return {
+          success: false,
+          message: "The server did not return the created project ID.",
+        };
+      }
+
+      const savedProject = formatProject(projectData);
 
       setGroupProjects((previous) => [
         savedProject,
         ...previous.filter(
-          (project) =>
-            String(project._id || project.id) !==
-            String(savedProject._id || savedProject.id)
+          (project) => String(project.id) !== String(savedProject.id)
         ),
       ]);
+
+      setProjectsError("");
 
       return {
         success: true,
@@ -602,8 +721,6 @@ const createTaskGroup = async (data) => {
       return;
     }
 
-    // Defer data loading until after the effect has completed.
-    // This avoids synchronous state updates inside the effect.
     const timer = setTimeout(() => {
       loadEmployees();
       loadTasks();
@@ -684,7 +801,7 @@ const createTaskGroup = async (data) => {
       ? allActivity
       : role === "employee"
         ? allActivity.filter(
-            (item) => item.forId === rawMe?.id
+            (item) => String(item.forId) === String(rawMe?.id)
           )
         : [];
 
@@ -692,7 +809,7 @@ const createTaskGroup = async (data) => {
 
   const nameOf = (id) =>
     allEmployees.find(
-      (employee) => employee.id === id
+      (employee) => String(employee.id) === String(id)
     )?.name ?? "Unassigned";
 
   /* ---------- activity log ---------- */
@@ -761,10 +878,12 @@ const createTaskGroup = async (data) => {
 
       setAllEmployees((previous) =>
         previous.some(
-          (employee) => employee.id === manager.id
+          (employee) => String(employee.id) === String(manager.id)
         )
           ? previous.map((employee) =>
-              employee.id === manager.id ? manager : employee
+              String(employee.id) === String(manager.id)
+                ? manager
+                : employee
             )
           : [...previous, manager]
       );
@@ -851,10 +970,12 @@ const createTaskGroup = async (data) => {
 
       setAllEmployees((previous) =>
         previous.some(
-          (item) => item.id === employee.id
+          (item) => String(item.id) === String(employee.id)
         )
           ? previous.map((item) =>
-              item.id === employee.id ? employee : item
+              String(item.id) === String(employee.id)
+                ? employee
+                : item
             )
           : [...previous, employee]
       );
@@ -1007,7 +1128,7 @@ const createTaskGroup = async (data) => {
 
     try {
       const existingEmployee = allEmployees.find(
-        (employee) => employee.id === id
+        (employee) => String(employee.id) === String(id)
       );
 
       if (!existingEmployee) {
@@ -1038,13 +1159,17 @@ const createTaskGroup = async (data) => {
 
       setAllEmployees((previous) =>
         previous.map((employee) =>
-          employee.id === id ? updatedEmployee : employee
+          String(employee.id) === String(id)
+            ? updatedEmployee
+            : employee
         )
       );
 
       setProjectEmployees((previous) =>
         previous.map((employee) =>
-          employee.id === id ? updatedEmployee : employee
+          String(employee.id) === String(id)
+            ? updatedEmployee
+            : employee
         )
       );
 
@@ -1115,18 +1240,18 @@ const createTaskGroup = async (data) => {
     }
 
     const employee = allEmployees.find(
-      (item) => item.id === id
+      (item) => String(item.id) === String(id)
     );
 
     try {
       await api.delete(`/employees/${id}`);
 
       setAllEmployees((previous) =>
-        previous.filter((item) => item.id !== id)
+        previous.filter((item) => String(item.id) !== String(id))
       );
 
       setProjectEmployees((previous) =>
-        previous.filter((item) => item.id !== id)
+        previous.filter((item) => String(item.id) !== String(id))
       );
 
       await loadTasks();
@@ -1391,7 +1516,7 @@ const createTaskGroup = async (data) => {
 
     const assignee = data.assignedTo
       ? allEmployees.find(
-          (employee) => employee.id === data.assignedTo
+          (employee) => String(employee.id) === String(data.assignedTo)
         )
       : null;
 
@@ -1512,7 +1637,7 @@ const createTaskGroup = async (data) => {
     }
 
     const task = allTasks.find(
-      (item) => item.id === taskId
+      (item) => String(item.id) === String(taskId)
     );
 
     if (!task) {
@@ -1523,11 +1648,11 @@ const createTaskGroup = async (data) => {
     }
 
     const originalIndex = allTasks.findIndex(
-      (item) => item.id === taskId
+      (item) => String(item.id) === String(taskId)
     );
 
     setAllTasks((previous) =>
-      previous.filter((item) => item.id !== taskId)
+      previous.filter((item) => String(item.id) !== String(taskId))
     );
 
     try {
@@ -1543,7 +1668,7 @@ const createTaskGroup = async (data) => {
       };
     } catch (error) {
       setAllTasks((previous) => {
-        if (previous.some((item) => item.id === taskId)) {
+        if (previous.some((item) => String(item.id) === String(taskId))) {
           return previous;
         }
 
@@ -1606,7 +1731,7 @@ const createTaskGroup = async (data) => {
     }
 
     const task = allTasks.find(
-      (item) => item.id === taskId
+      (item) => String(item.id) === String(taskId)
     );
 
     if (!task || !canTouch(task)) {
@@ -1626,17 +1751,17 @@ const createTaskGroup = async (data) => {
 
     setAllTasks((previous) =>
       previous.map((item) =>
-        item.id === taskId
+        String(item.id) === String(taskId)
           ? { ...item, status }
           : item
       )
     );
 
     try {
-      const response = await api.put(
-        `/tasks/${taskId}`,
-        { status }
-      );
+      const response =
+        role === "employee"
+          ? await api.patch(`/tasks/${taskId}/status`, { status })
+          : await api.put(`/tasks/${taskId}`, { status });
 
       const updatedTask = formatTask(
         response.data.task || response.data
@@ -1644,7 +1769,7 @@ const createTaskGroup = async (data) => {
 
       setAllTasks((previous) =>
         previous.map((item) =>
-          item.id === taskId ? updatedTask : item
+          String(item.id) === String(taskId) ? updatedTask : item
         )
       );
 
@@ -1665,7 +1790,7 @@ const createTaskGroup = async (data) => {
     } catch (error) {
       setAllTasks((previous) =>
         previous.map((item) =>
-          item.id === taskId && item.status === status
+          String(item.id) === String(taskId) && item.status === status
             ? { ...item, status: previousStatus }
             : item
         )
@@ -1685,7 +1810,7 @@ const createTaskGroup = async (data) => {
 
   const toggleSubtask = async (taskId, subId) => {
     const task = allTasks.find(
-      (item) => item.id === taskId
+      (item) => String(item.id) === String(taskId)
     );
 
     if (!task || !canTouch(task)) {
@@ -1695,17 +1820,24 @@ const createTaskGroup = async (data) => {
       };
     }
 
+    if (role !== "manager") {
+      return {
+        success: false,
+        message: "Only the manager can update subtasks.",
+      };
+    }
+
     const previousSubtasks = task.subtasks || [];
 
     const updatedSubtasks = previousSubtasks.map((subtask) =>
-      subtask.id === subId
+      String(subtask.id) === String(subId)
         ? { ...subtask, done: !subtask.done }
         : subtask
     );
 
     setAllTasks((previous) =>
       previous.map((item) =>
-        item.id === taskId
+        String(item.id) === String(taskId)
           ? { ...item, subtasks: updatedSubtasks }
           : item
       )
@@ -1723,7 +1855,7 @@ const createTaskGroup = async (data) => {
 
       setAllTasks((previous) =>
         previous.map((item) =>
-          item.id === taskId ? updatedTask : item
+          String(item.id) === String(taskId) ? updatedTask : item
         )
       );
 
@@ -1733,7 +1865,7 @@ const createTaskGroup = async (data) => {
     } catch (error) {
       setAllTasks((previous) =>
         previous.map((item) =>
-          item.id === taskId &&
+          String(item.id) === String(taskId) &&
           JSON.stringify(item.subtasks) ===
             JSON.stringify(updatedSubtasks)
             ? {
@@ -1789,6 +1921,11 @@ const createTaskGroup = async (data) => {
         projectsError,
         projectEmployees,
         createGroupProject,
+
+        // Both names are exposed so AppShell can use either one.
+        getGroupProjectById,
+        getProjectById: getGroupProjectById,
+
         reloadGroupProjects: loadGroupProjects,
         reloadProjectEmployees: loadProjectEmployees,
 

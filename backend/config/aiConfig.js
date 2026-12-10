@@ -3,7 +3,9 @@ let aiClient = null;
 
 const getAI = async () => {
   if (!process.env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is missing from the environment.");
+    throw new Error(
+      "GEMINI_API_KEY is missing from the environment."
+    );
   }
 
   if (!aiClient) {
@@ -17,7 +19,8 @@ const getAI = async () => {
   return aiClient;
 };
 
-const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const model =
+  process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 module.exports = {
   getAI,

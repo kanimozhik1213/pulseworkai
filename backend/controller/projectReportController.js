@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const Project = require("../models/Project");
 const ProjectReport = require("../models/ProjectReport");
 const cloudinary = require("../config/cloudinaryConfig");
+const { model } = require("../config/aiConfig");
 
 const pdfParse = require("pdf-parse");
 const mammoth = require("mammoth");
@@ -57,7 +58,10 @@ const uploadToCloudinary = (buffer, originalName) => {
       {
         folder: "pulseworks/project-reports",
         resource_type: "raw",
-        public_id: `${Date.now()}-${safeName.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+        public_id: `${Date.now()}-${safeName.replace(
+          /[^a-zA-Z0-9_-]/g,
+          "_"
+        )}`,
       },
       (error, result) => {
         if (error) return reject(error);
@@ -116,7 +120,6 @@ const extractReportText = async (file) => {
     throw error;
   }
 
-  // Keep the extracted text within a safe database size.
   return extractedText.slice(0, 1000000);
 };
 
@@ -142,7 +145,8 @@ exports.uploadProjectReport = async (req, res, next) => {
     if (!isManager(req.user)) {
       return res.status(403).json({
         success: false,
-        message: "Only the manager can upload project reports.",
+        message:
+          "Only the manager can upload project reports.",
       });
     }
 
@@ -163,11 +167,13 @@ exports.uploadProjectReport = async (req, res, next) => {
     const report = await ProjectReport.create({
       project: projectId,
       originalName: req.file.originalname,
-      filename: cloudinaryResult.original_filename ||
+      filename:
+        cloudinaryResult.original_filename ||
         req.file.originalname,
       url: cloudinaryResult.secure_url,
       publicId: cloudinaryResult.public_id,
-      resourceType: cloudinaryResult.resource_type || "raw",
+      resourceType:
+        cloudinaryResult.resource_type || "raw",
       size: req.file.size,
       mimetype: req.file.mimetype,
       extractedText,
@@ -194,7 +200,10 @@ exports.uploadProjectReport = async (req, res, next) => {
           { resource_type: "raw" }
         );
       } catch (cleanupError) {
-        console.error("Cloudinary cleanup failed:", cleanupError);
+        console.error(
+          "Cloudinary cleanup failed:",
+          cleanupError
+        );
       }
     }
 
@@ -265,7 +274,8 @@ exports.askProjectReportAI = async (req, res, next) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Enter a question (maximum 2000 characters).",
+        message:
+          "Enter a question (maximum 2000 characters).",
       });
     }
 
@@ -286,7 +296,8 @@ exports.askProjectReportAI = async (req, res, next) => {
     if (!apiKey) {
       return res.status(500).json({
         success: false,
-        message: "GEMINI_API_KEY is missing in backend environment.",
+        message:
+          "GEMINI_API_KEY is missing in backend environment.",
       });
     }
 
@@ -316,9 +327,13 @@ USER QUESTION:
 ${question.trim()}
 `;
 
+    // Read the model from config/aiConfig.js
+    const selectedModel = model;
+
     const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
-        encodeURIComponent(apiKey),
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        selectedModel
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: "POST",
         headers: {
@@ -359,7 +374,8 @@ ${question.trim()}
     if (!answer) {
       return res.status(502).json({
         success: false,
-        message: "AI did not return an answer. Please try again.",
+        message:
+          "AI did not return an answer. Please try again.",
       });
     }
 

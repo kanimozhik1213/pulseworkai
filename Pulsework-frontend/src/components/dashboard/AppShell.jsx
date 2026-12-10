@@ -49,14 +49,8 @@ const css = `
   overflow:visible;
 }
 
-.dash .serif {
-  font-family:'Cormorant Garamond',Georgia,serif;
-}
-
-.dash .script {
-  font-family:'Pinyon Script',cursive;
-  font-weight:400;
-}
+.dash .serif { font-family:'Cormorant Garamond',Georgia,serif; }
+.dash .script { font-family:'Pinyon Script',cursive; font-weight:400; }
 
 .d-glow {
   position:fixed;
@@ -84,9 +78,7 @@ const css = `
   transition:opacity .4s;
 }
 
-.d-robot.dim {
-  opacity:.35;
-}
+.d-robot.dim { opacity:.35; }
 
 .d-shade {
   position:fixed;
@@ -115,10 +107,7 @@ const css = `
   stroke-linejoin:round;
 }
 
-.d-track {
-  stroke:rgba(255,77,157,.22);
-  stroke-width:2;
-}
+.d-track { stroke:rgba(255,77,157,.22); stroke-width:2; }
 
 .d-fly {
   stroke-dashoffset:1;
@@ -417,7 +406,12 @@ function Frame({ dim, children }) {
       <style>{css}</style>
       <div className="d-glow" aria-hidden="true" />
 
-      <svg className="d-pulse" viewBox="0 0 1200 190" preserveAspectRatio="none" aria-hidden="true">
+      <svg
+        className="d-pulse"
+        viewBox="0 0 1200 190"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
         <defs>
           <filter id="dBlur" x="-5%" y="-60%" width="110%" height="220%">
             <feGaussianBlur stdDeviation="7" />
@@ -441,7 +435,11 @@ function Frame({ dim, children }) {
 function Brand() {
   return (
     <div className="flex items-center gap-3">
-      <img src={logo} alt="PulseWorks-AI" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
+      <img
+        src={logo}
+        alt="PulseWorks-AI"
+        className="h-10 w-10 shrink-0 rounded-xl object-cover"
+      />
       <span className="serif hidden text-xl font-bold tracking-[0.18em] sm:inline">
         PULSEWORKS<span className="text-[#d98aab]">-AI</span>
       </span>
@@ -504,8 +502,13 @@ function LoginScreen({ onExit }) {
       </header>
 
       <main className="flex min-h-[calc(100vh-72px)] items-center justify-center px-4 py-10 md:justify-end md:pr-[8vw]">
-        <div className="d-panel w-full max-w-md p-8 md:p-10" style={{ background: "rgba(18,6,15,.82)" }}>
-          <p className="text-center text-xs tracking-[0.3em] text-[#d98aab]">PULSEWORKS-AI</p>
+        <div
+          className="d-panel w-full max-w-md p-8 md:p-10"
+          style={{ background: "rgba(18,6,15,.82)" }}
+        >
+          <p className="text-center text-xs tracking-[0.3em] text-[#d98aab]">
+            PULSEWORKS-AI
+          </p>
 
           <h2 className="serif mt-2 text-center text-4xl font-semibold leading-tight">
             Welcome <span className="script text-5xl text-[#f3b7d3]">Back</span>
@@ -595,7 +598,8 @@ function AppContent({ onExit }) {
     groupsLoading = false,
     groupProjects = [],
     projectsLoading = false,
-    reloadGroupProjects,
+    getProjectById,
+    getGroupProjectById,
   } = useApp();
 
   const location = useLocation();
@@ -606,40 +610,122 @@ function AppContent({ onExit }) {
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileMsg, setProfileMsg] = useState("");
 
-  // TASK GROUP ROUTE
-  const isTeamRoute = location.pathname.startsWith("/team/");
+  const [selectedProject, setSelectedProject] = useState(null);
+  const [projectDetailLoading, setProjectDetailLoading] = useState(false);
+  const [projectDetailError, setProjectDetailError] = useState("");
 
+  const isTeamRoute = location.pathname.startsWith("/team/");
   const teamGroupId = isTeamRoute
     ? location.pathname.split("/")[2]
     : null;
 
-  // GROUP PROJECT ROUTE
   const isProjectRoute = location.pathname.startsWith("/project/");
-
   const projectId = isProjectRoute
-    ? location.pathname.split("/")[2]
+    ? decodeURIComponent(location.pathname.split("/")[2] || "")
     : null;
 
   const isWorkspaceRoute = isTeamRoute || isProjectRoute;
 
-  // Find Task Group
   const selectedGroup = taskGroups.find(
     (group) =>
       String(group._id || group.id) === String(teamGroupId)
   );
 
-  // Find Group Project
-  const selectedProject = groupProjects.find(
-    (project) =>
-      String(project._id || project.id) === String(projectId)
-  );
-
-  // Refresh project data when a project URL is opened.
+  // Always use the project returned by the backend.
+  // Do not use an old cached project when the API returns an error.
   useEffect(() => {
-    if (isProjectRoute && reloadGroupProjects) {
-      reloadGroupProjects();
-    }
-  }, [isProjectRoute, projectId, reloadGroupProjects]);
+    let cancelled = false;
+
+    const loadProject = async () => {
+      if (!isProjectRoute || !projectId) {
+        setSelectedProject(null);
+        setProjectDetailLoading(false);
+        setProjectDetailError("");
+        return;
+      }
+
+      setSelectedProject(null);
+      setProjectDetailLoading(true);
+      setProjectDetailError("");
+
+      const fetchProject =
+        typeof getProjectById === "function"
+          ? getProjectById
+          : getGroupProjectById;
+
+      if (typeof fetchProject !== "function") {
+        setProjectDetailLoading(false);
+        setProjectDetailError(
+          "Project loading function is missing in AppContext."
+        );
+        return;
+      }
+
+      try {
+        const result = await fetchProject(projectId);
+
+        if (cancelled) return;
+
+        if (result?.success === false) {
+          throw new Error(
+            result.message || "Unable to load this project."
+          );
+        }
+
+        const fetchedProject =
+          result?.project ||
+          result?.data?.project ||
+          (result?.data && (result.data.id || result.data._id)
+            ? result.data
+            : null) ||
+          (result?.id || result?._id ? result : null);
+
+        if (!fetchedProject) {
+          throw new Error("The server did not return a valid project.");
+        }
+
+        const actualId = String(
+          fetchedProject._id || fetchedProject.id || ""
+        );
+
+        // Never display a project different from the requested URL ID.
+        if (actualId !== String(projectId)) {
+          throw new Error(
+            `Project ID mismatch. Requested: ${projectId}. Server returned: ${actualId}.`
+          );
+        }
+
+        setSelectedProject({
+          ...fetchedProject,
+          id: actualId,
+        });
+      } catch (error) {
+        if (cancelled) return;
+
+        setSelectedProject(null);
+        setProjectDetailError(
+          error?.response?.data?.message ||
+          error?.message ||
+          "Unable to load this project."
+        );
+      } finally {
+        if (!cancelled) {
+          setProjectDetailLoading(false);
+        }
+      }
+    };
+
+    loadProject();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isProjectRoute,
+    projectId,
+    getProjectById,
+    getGroupProjectById,
+  ]);
 
   useEffect(() => {
     if (location.pathname === "/manager/createtask" && role === "employee") {
@@ -703,6 +789,8 @@ function AppContent({ onExit }) {
   const handleLogout = () => {
     logout();
     setPage("dashboard");
+    setSelectedProject(null);
+    setProjectDetailError("");
     navigate("/dashboard", { replace: true });
   };
 
@@ -716,7 +804,9 @@ function AppContent({ onExit }) {
       const result = await uploadProfileImage(me.employeeId, file);
 
       setProfileMsg(
-        result.success ? "Profile picture updated!" : result.message
+        result?.success
+          ? "Profile picture updated!"
+          : result?.message || "Profile picture upload failed."
       );
     } catch (err) {
       setProfileMsg(err?.message || "Profile picture upload failed.");
@@ -728,12 +818,9 @@ function AppContent({ onExit }) {
   };
 
   const handleBackFromTeam = () => {
-    if (isProjectRoute) {
-      setPage("projects");
-    } else {
-      setPage("groups");
-    }
-
+    setPage(isProjectRoute ? "projects" : "groups");
+    setSelectedProject(null);
+    setProjectDetailError("");
     navigate("/dashboard", { replace: true });
   };
 
@@ -807,7 +894,11 @@ function AppContent({ onExit }) {
               </button>
             )}
 
-            <button type="button" className="d-btn-ghost" onClick={handleLogout}>
+            <button
+              type="button"
+              className="d-btn-ghost"
+              onClick={handleLogout}
+            >
               <LogOut size={16} />
               <span className="hidden sm:inline">Logout</span>
             </button>
@@ -816,7 +907,6 @@ function AppContent({ onExit }) {
       </header>
 
       <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
-
         {/* TASK GROUP AND GROUP PROJECT WORKSPACES */}
 
         {isWorkspaceRoute && (
@@ -850,24 +940,25 @@ function AppContent({ onExit }) {
                 </button>
               </div>
             )
-          ) : projectsLoading ? (
+          ) : projectDetailLoading || projectsLoading ? (
             <div className="d-panel p-8 text-center">
               <p className="d-muted">Loading Group Project...</p>
             </div>
           ) : selectedProject ? (
             <TeamDashboard
-              key={`project-${projectId}`}
+              key={`project-${selectedProject.id}`}
               group={selectedProject}
               onBack={handleBackFromTeam}
             />
           ) : (
             <div className="d-panel p-8 text-center">
               <h2 className="serif text-3xl font-semibold">
-                Project not found
+                Project could not be loaded
               </h2>
 
               <p className="d-muted mt-2">
-                This Group Project may have been deleted or you may not have access.
+                {projectDetailError ||
+                  "The project was not returned by the server."}
               </p>
 
               <button
