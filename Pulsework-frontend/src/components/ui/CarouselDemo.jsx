@@ -1,5 +1,5 @@
 
-import todo_list_neon from "./todo_list_neon.png";
+import todo_list_neon from "./todo_list_neon.png.png";
 import staircase_neon from "./staircase_neon.png";
 import pencil_checklist_neon from "./pencil_checklist_neon.png";
 
@@ -49,23 +49,27 @@ export function CarouselDemo({ onNavigate }) {
       <Carousel className="mx-auto w-full max-w-5xl">
         <CarouselContent>
           {statuses.map((status) => (
-            <CarouselItem
-              key={status.id}
-              className="basis-full"
-            >
+            <CarouselItem key={status.id} className="basis-full">
               <div className="p-2">
                 <Card className="overflow-hidden border border-[#a8386a]/40 bg-gradient-to-br from-[#6a1238] via-[#32121f] to-[#1a0b16] text-[#f7e6ee] shadow-lg">
                   <CardContent className="p-0">
                     <div className="grid min-h-[250px] grid-cols-1 items-center md:min-h-[280px] md:grid-cols-2">
-                      <div className="flex h-full items-center justify-center py-3 pl-3 pr-3">
+                      <div className="flex h-full items-center justify-center p-3">
                         <img
                           src={status.image}
                           alt={status.title}
+                          onError={(event) => {
+                            console.error(
+                              "Carousel image failed to load:",
+                              status.image
+                            );
+                            event.currentTarget.style.visibility = "hidden";
+                          }}
                           className="h-52 w-full object-contain transition-transform duration-500 hover:scale-105 md:h-64"
                         />
                       </div>
 
-                      <div className="flex h-full translate-x-4 flex-col items-center justify-center gap-10 p-10 md:items-start md:p-20">
+                      <div className="flex h-full flex-col items-center justify-center gap-10 p-10 md:items-start md:p-20">
                         <h2 className="serif text-4xl font-semibold md:text-5xl">
                           {status.title}
                         </h2>
