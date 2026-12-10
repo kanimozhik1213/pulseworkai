@@ -9,25 +9,39 @@ const employeeSchema = new mongoose.Schema(
       trim: true,
     },
 
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      sparse: true,
+    },
+
+    // Assigned by the manager after registration
     employeeId: {
       type: String,
-      required: true,
-      unique: true,
       trim: true,
+      unique: true,
+      sparse: true,
     },
 
-    // Job designation: Developer, Designer, etc.
+    // Assigned by the manager after registration
     role: {
       type: String,
-      required: true,
       trim: true,
+      default: "",
     },
 
-    // Login permission: manager or employee
     accountRole: {
       type: String,
       enum: ["manager", "employee"],
       default: "employee",
+    },
+
+    approvalStatus: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+      default: "approved",
     },
 
     skills: {
@@ -38,6 +52,16 @@ const employeeSchema = new mongoose.Schema(
     password: {
       type: String,
       required: true,
+    },
+
+    failedLoginAttempts: {
+      type: Number,
+      default: 0,
+    },
+
+    lockUntil: {
+      type: Date,
+      default: null,
     },
 
     profileImage: {

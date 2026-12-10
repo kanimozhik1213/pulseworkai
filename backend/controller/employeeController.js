@@ -166,15 +166,8 @@ exports.loginEmployee = async (req, res, next) => {
       await employee.save();
     }
 
+    // Employee must wait for manager approval
     if (employee.approvalStatus === "pending") {
-      logger.warn("Login blocked", {
-        type: "audit",
-        action: "login_blocked",
-        employeeId: employee.employeeId,
-        reason: "pending_approval",
-        ip: req.ip,
-      });
-
       return res.status(403).json({
         message: "Your registration is waiting for manager approval.",
       });
@@ -186,9 +179,19 @@ exports.loginEmployee = async (req, res, next) => {
       });
     }
 
+    // Employee ID and role must be assigned before login
+    if (
+      employee.accountRole === "employee" &&
+      (!employee.employeeId || !employee.role)
+    ) {
+      return res.status(403).json({
+        message:
+          "Your manager has not assigned your Employee ID and role yet.",
+      });
+    }
+
     const token = generateToken(employee);
 
-    // Clear previous authentication cookies
     res.clearCookie("managerToken", {
       ...cookieOptions,
       maxAge: undefined,
@@ -226,29 +229,25 @@ exports.loginEmployee = async (req, res, next) => {
 };
 
 // POST /api/employees/register
+// Employee registers with name, email and password.
+// Manager assigns Employee ID and role later.
 exports.registerEmployee = async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
-    const employeeId = String(req.body.employeeId || "").trim();
-    const role = String(req.body.role || "").trim();
+    const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
 
-    if (!name || !employeeId || !role || !password) {
+    if (!name || !email || !password) {
       return res.status(400).json({
-        message: "Fill in all required fields.",
+        message: "Fill in your name, email and password.",
       });
     }
 
-    if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
-      return res.status(400).json({
-        message:
-          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
-      });
-    }
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-    if (employeeId.toLowerCase().startsWith("manager")) {
+    if (!emailPattern.test(email)) {
       return res.status(400).json({
-        message: "This Employee ID is not available.",
+        message: "Enter a valid email address.",
       });
     }
 
@@ -260,59 +259,59 @@ exports.registerEmployee = async (req, res, next) => {
       });
     }
 
-    if (await Employee.exists(byEmployeeId(employeeId))) {
+    if (await Employee.exists({ email })) {
       return res.status(409).json({
-        message: "This Employee ID already exists.",
+        message: "This email is already registered.",
       });
     }
 
     const employee = await Employee.create({
       name,
-      employeeId,
-      role,
+      email,
+      role: "",
       accountRole: "employee",
       approvalStatus: "pending",
-      skills: toSkills(req.body.skills),
+      skills: [],
       password: await bcrypt.hash(password, 10),
     });
 
-    logger.info("Employee registered", {
+    logger.info("Employee registration submitted", {
       type: "audit",
       action: "employee_register",
-      newEmployeeId: employee.employeeId,
+      email,
       ip: req.ip,
     });
 
-    res.status(201).json({
-      message:
-        "Registration submitted. You can log in after the manager approves your account.",
-    });
-
-    const io = req.app.get("io");
-
-    Promise.resolve()
-      .then(async () => {
-        const managers = await Employee.find({
-          accountRole: "manager",
-        })
-          .select("name employeeId accountRole")
-          .lean();
-
-        await notifyAllManagers(io, managers, {
-          title: "New registration",
-          message: `${name} (${employeeId}) is waiting for your approval`,
-          type: "employee_registered",
-        });
+    // Notify all managers about the new registration
+    try {
+      const managers = await Employee.find({
+        accountRole: "manager",
       })
-      .catch((error) =>
-        logger.error("Registration notification error", {
-          message: error.message,
-        })
-      );
+        .select("name employeeId accountRole")
+        .lean();
+
+      const io = req.app.get("io");
+
+      await notifyAllManagers(io, managers, {
+        title: "New employee registration",
+        message: `${name} (${email}) is waiting for Employee ID and role assignment.`,
+        type: "employee_registered",
+      });
+    } catch (notificationError) {
+      logger.error("Registration notification error", {
+        message: notificationError.message,
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      message:
+        "Registration submitted successfully. Please wait for the manager to assign your Employee ID and approve your account.",
+    });
   } catch (error) {
     if (error.code === 11000) {
       return res.status(409).json({
-        message: "This Employee ID already exists.",
+        message: "This email is already registered.",
       });
     }
 
@@ -390,6 +389,7 @@ exports.getPendingEmployees = async (req, res, next) => {
 };
 
 // PATCH /api/employees/:id/approve
+// Manager must assign Employee ID and role before approval.
 exports.approveEmployee = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
@@ -406,7 +406,49 @@ exports.approveEmployee = async (req, res, next) => {
       });
     }
 
+    // Accept assignment details from the manager's approval request.
+    const employeeId = String(
+      req.body.employeeId || employee.employeeId || ""
+    ).trim();
+
+    const role = String(
+      req.body.role || employee.role || ""
+    ).trim();
+
+    if (!employeeId || !role) {
+      return res.status(400).json({
+        message: "Assign an Employee ID and role before approving.",
+      });
+    }
+
+    if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
+      return res.status(400).json({
+        message:
+          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
+      });
+    }
+
+    if (employeeId.toLowerCase().startsWith("manager")) {
+      return res.status(400).json({
+        message: "This Employee ID is not available.",
+      });
+    }
+
+    const existingEmployee = await Employee.exists({
+      ...byEmployeeId(employeeId),
+      _id: { $ne: employee._id },
+    });
+
+    if (existingEmployee) {
+      return res.status(409).json({
+        message: "This Employee ID already exists.",
+      });
+    }
+
+    employee.employeeId = employeeId;
+    employee.role = role;
     employee.approvalStatus = "approved";
+
     await employee.save();
 
     logger.info("Employee approved", {
@@ -418,10 +460,16 @@ exports.approveEmployee = async (req, res, next) => {
     });
 
     return res.json({
-      message: `${employee.name} was approved.`,
+      message: `${employee.name} was approved successfully.`,
       employee: safeEmployee(employee),
     });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "This Employee ID already exists.",
+      });
+    }
+
     next(error);
   }
 };
@@ -480,7 +528,7 @@ exports.getEmployeeById = async (req, res, next) => {
 };
 
 // POST /api/employees
-// Manager creates an approved employee account
+// Manager creates an already-approved employee account
 exports.createEmployee = async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
@@ -491,6 +539,19 @@ exports.createEmployee = async (req, res, next) => {
     if (!name || !employeeId || !role || !password) {
       return res.status(400).json({
         message: "Fill in all required fields.",
+      });
+    }
+
+    if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
+      return res.status(400).json({
+        message:
+          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
+      });
+    }
+
+    if (employeeId.toLowerCase().startsWith("manager")) {
+      return res.status(400).json({
+        message: "This Employee ID is not available.",
       });
     }
 
@@ -568,9 +629,15 @@ exports.updateEmployee = async (req, res, next) => {
     if (employeeId !== undefined) {
       const value = String(employeeId).trim();
 
-      if (!value) {
+      if (!value || !/^[A-Za-z0-9_-]{3,20}$/.test(value)) {
         return res.status(400).json({
-          message: "Employee ID cannot be empty.",
+          message: "Enter a valid Employee ID.",
+        });
+      }
+
+      if (value.toLowerCase().startsWith("manager")) {
+        return res.status(400).json({
+          message: "This Employee ID is not available.",
         });
       }
 
