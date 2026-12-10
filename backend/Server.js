@@ -1,3 +1,4 @@
+
 require("dotenv").config({
   path: require("path").join(__dirname, "upload", ".env"),
   override: false,
@@ -25,6 +26,7 @@ const employeeRoutes = require("./routes/employeeRoutes");
 const taskRoutes = require("./routes/taskRoutes");
 const fileRoutes = require("./routes/fileRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
+const projectReportRoutes = require("./routes/projectReportRoutes");
 
 const app = express();
 const server = http.createServer(app);
@@ -56,22 +58,9 @@ app.use(
 
       return callback(new Error("Not allowed by CORS"));
     },
-
     credentials: true,
-
-    methods: [
-      "GET",
-      "POST",
-      "PUT",
-      "PATCH",
-      "DELETE",
-      "OPTIONS",
-    ],
-
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization",
-    ],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
 
@@ -130,18 +119,24 @@ app.use((req, res, next) => {
 // TASK GROUP ROUTES
 app.use("/api/task-groups", taskGroupRoutes);
 
-// API ROUTES
+// EXISTING API ROUTES
 app.use("/api/projects", projectRoutes);
 app.use("/api/employees", employeeRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/files", fileRoutes);
 app.use("/api/notifications", notificationRoutes);
 
+// PROJECT REPORT ROUTES
+app.use("/api/project-reports", projectReportRoutes);
+
 // API NOT FOUND
 app.use("/api", (req, res) => {
+  console.log("API NOT FOUND:", req.method, req.originalUrl);
+
   res.status(404).json({
     success: false,
     message: "API route not found",
+    requestedUrl: req.originalUrl,
   });
 });
 
@@ -169,6 +164,7 @@ const startServer = async () => {
     server.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
       console.log("Allowed frontend origins:", allowedOrigins);
+      console.log("Project Reports API: /api/project-reports");
     });
   } catch (error) {
     console.error("Server startup failed:", error);

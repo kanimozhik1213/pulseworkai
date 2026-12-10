@@ -259,20 +259,50 @@ exports.getProjects = async (req, res, next) => {
   }
 };
 
+/* ---------------- GET ONE PROJECT ---------------- */
+
 exports.getProjectById = async (req, res, next) => {
   try {
-    const project = await loadProject(req.params.id);
+    const projectId = String(req.params.id || "").trim();
+
+    // Validate the MongoDB ID before querying.
+    if (!mongoose.isValidObjectId(projectId)) {
+      return res.status(400).json({
+        message: "Invalid project ID.",
+      });
+    }
+
+    const project = await loadProject(projectId);
 
     if (!project) {
-      return res.status(404).json({ message: "Project not found." });
+      return res.status(404).json({
+        message: "Project not found in the database.",
+      });
+    }
+
+    if (!req.user) {
+      return res.status(401).json({
+        message: "Please log in to access this project.",
+      });
     }
 
     if (!canAccess(project, req.user)) {
-      return res.status(403).json({ message: "Access denied." });
+      return res.status(403).json({
+        message: "You do not have permission to access this project.",
+      });
     }
 
-    res.json({ project: serializeProject(project) });
+    return res.status(200).json({
+      success: true,
+      project: serializeProject(project),
+    });
   } catch (error) {
+    logger.error("Get project by ID failed", {
+      projectId: req.params.id,
+      message: error.message,
+      stack: error.stack,
+    });
+
     next(error);
   }
 };
@@ -758,7 +788,6 @@ exports.updateStatus = async (req, res, next) => {
 
 /* ---------------- PROJECT TEAM TASKS ---------------- */
 
-// Only managers can create team tasks.
 exports.createTeamTask = async (req, res, next) => {
   try {
     if (!isManager(req.user)) {
@@ -848,8 +877,6 @@ exports.createTeamTask = async (req, res, next) => {
   }
 };
 
-// Assigned employees can update their own tasks.
-// Managers can update any team task.
 exports.updateTeamTaskStatus = async (req, res, next) => {
   try {
     const status = req.body.status;
