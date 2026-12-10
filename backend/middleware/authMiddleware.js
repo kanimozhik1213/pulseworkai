@@ -1,19 +1,33 @@
-
 const jwt = require("jsonwebtoken");
 const Employee = require("../models/Employee");
 
 const protect = async (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization || "";
+    const cookies = req.cookies || {};
+    const authHeader = req.headers?.authorization || "";
 
     const bearerToken = authHeader.startsWith("Bearer ")
       ? authHeader.slice(7).trim()
       : null;
 
-    const token =
-      bearerToken ||
-      req.cookies?.managerToken ||
-      req.cookies?.employeeToken;
+    if (cookies.managerToken && cookies.employeeToken) {
+      return res.status(401).json({
+        message: "Invalid authentication state. Please login again.",
+      });
+    }
+
+    let token = null;
+    let expectedRole = null;
+
+    if (cookies.managerToken) {
+      token = cookies.managerToken;
+      expectedRole = "manager";
+    } else if (cookies.employeeToken) {
+      token = cookies.employeeToken;
+      expectedRole = "employee";
+    } else if (bearerToken) {
+      token = bearerToken;
+    }
 
     if (!token) {
       return res.status(401).json({
@@ -33,7 +47,8 @@ const protect = async (req, res, next) => {
     });
 
     const employee = await Employee.findById(decoded.id)
-      .select("-password");
+      .select("-password")
+      .lean();
 
     if (!employee) {
       return res.status(401).json({
@@ -41,14 +56,31 @@ const protect = async (req, res, next) => {
       });
     }
 
-    if (decoded.role !== employee.accountRole) {
+    const actualRole = String(employee.accountRole || "").toLowerCase();
+
+    if (expectedRole && actualRole !== expectedRole) {
+      return res.status(403).json({
+        message:
+          expectedRole === "manager"
+            ? "Employee cookie required."
+            : "Manager cookie required.",
+      });
+    }
+
+    // Some existing tokens may not contain a role.
+    // If a role is present, it must match the database account.
+    if (
+      decoded.role &&
+      String(decoded.role).toLowerCase() !== actualRole
+    ) {
       return res.status(401).json({
         message: "Account role mismatch. Please login again.",
       });
     }
 
     req.user = employee;
-    next();
+
+    return next();
   } catch (error) {
     console.error("Authentication error:", error.message);
 
@@ -65,13 +97,14 @@ const managerOnly = (req, res, next) => {
     });
   }
 
-  next();
+  return next();
 };
 
 const selfOrManager = (req, res, next) => {
   const isManager = req.user?.accountRole === "manager";
+
   const isSelf =
-    String(req.user?._id) === String(req.params.id);
+    String(req.user?._id) === String(req.params?.id);
 
   if (!isManager && !isSelf) {
     return res.status(403).json({
@@ -79,7 +112,7 @@ const selfOrManager = (req, res, next) => {
     });
   }
 
-  next();
+  return next();
 };
 
 module.exports = {

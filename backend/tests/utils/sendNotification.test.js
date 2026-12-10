@@ -5,9 +5,10 @@ jest.mock("../../models/Notification", () => ({
 
 jest.mock("../../config/logger", () => ({
   debug: jest.fn(),
+  info: jest.fn(),
+  warn: jest.fn(),
   error: jest.fn(),
 }));
-
 const Notification = require("../../models/Notification");
 
 const {
