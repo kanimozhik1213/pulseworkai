@@ -589,18 +589,17 @@ function LoginScreen({ onExit }) {
 
 function AppContent({ onExit }) {
   const {
-    role,
-    me,
-    logout,
-    employeesLoading,
-    uploadProfileImage,
-    taskGroups = [],
-    groupsLoading = false,
-    groupProjects = [],
-    projectsLoading = false,
-    getProjectById,
-    getGroupProjectById,
-  } = useApp();
+  role,
+  me,
+  logout,
+  employeesLoading,
+  uploadProfileImage,
+  taskGroups = [],
+  groupsLoading = false,
+  projectsLoading = false,
+  getProjectById,
+  getGroupProjectById,
+} = useApp();
 
   const location = useLocation();
   const navigate = useNavigate();

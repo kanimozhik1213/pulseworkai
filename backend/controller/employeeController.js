@@ -7,17 +7,13 @@ const generateToken = require("../utils/generateToken");
 const logger = require("../config/logger");
 const { notifyAllManagers } = require("../utils/sendNotification");
 const { validatePassword } = require("../utils/passwordPolicy");
-
 const { byEmployeeId, cleanEmployee } = require("../utils/employeeHelpers");
 
-// Account lock: 4 wrong passwords -> locked for 2 minutes
 const MAX_FAILED_ATTEMPTS = 4;
 const LOCK_MINUTES = 2;
 
-// Check whether the password is already bcrypt hashed
 const isHashed = (value) => /^\$2[aby]\$/.test(value || "");
 
-// Convert skills into an array
 const toSkills = (skills) =>
   Array.isArray(skills)
     ? skills.map((s) => String(s).trim()).filter(Boolean)
@@ -26,7 +22,6 @@ const toSkills = (skills) =>
         .map((s) => s.trim())
         .filter(Boolean);
 
-// Cookie configuration for Vercel frontend + Render backend
 const cookieOptions = {
   httpOnly: true,
   secure: true,
@@ -35,7 +30,6 @@ const cookieOptions = {
   path: "/",
 };
 
-// Never send lock counters to the browser
 const safeEmployee = (employee) => {
   const clean = cleanEmployee(employee);
 
@@ -52,6 +46,22 @@ const formatWait = (seconds) => {
   const s = seconds % 60;
 
   return m > 0 ? `${m} min ${s} sec` : `${s} sec`;
+};
+
+// Reusable password validation.
+// validatePassword returns { valid, failed, message }, not a string.
+const checkPassword = (password, res) => {
+  const result = validatePassword(password);
+
+  if (result.valid) return true;
+
+  res.status(400).json({
+    success: false,
+    message: result.message,
+    failed: result.failed,
+  });
+
+  return false;
 };
 
 // POST /api/employees/login
@@ -87,14 +97,6 @@ exports.loginEmployee = async (req, res, next) => {
         (employee.lockUntil - Date.now()) / 1000
       );
 
-      logger.warn("Login blocked", {
-        type: "audit",
-        action: "login_blocked",
-        employeeId: employee.employeeId,
-        reason: "account_locked",
-        ip: req.ip,
-      });
-
       return res.status(429).json({
         message: `Too many wrong attempts. Try again in ${formatWait(seconds)}.`,
         retryAfterSeconds: seconds,
@@ -126,14 +128,6 @@ exports.loginEmployee = async (req, res, next) => {
         employee.failedLoginAttempts = 0;
         await employee.save();
 
-        logger.warn("Account locked", {
-          type: "audit",
-          action: "account_locked",
-          employeeId: employee.employeeId,
-          minutes: LOCK_MINUTES,
-          ip: req.ip,
-        });
-
         return res.status(429).json({
           message: `Too many wrong attempts. Account locked for ${LOCK_MINUTES} minutes.`,
           retryAfterSeconds: LOCK_MINUTES * 60,
@@ -141,15 +135,6 @@ exports.loginEmployee = async (req, res, next) => {
       }
 
       await employee.save();
-
-      logger.warn("Login failed", {
-        type: "audit",
-        action: "login_failed",
-        employeeId,
-        reason: "wrong_password",
-        attempts: employee.failedLoginAttempts,
-        ip: req.ip,
-      });
 
       const left =
         MAX_FAILED_ATTEMPTS - employee.failedLoginAttempts;
@@ -159,14 +144,12 @@ exports.loginEmployee = async (req, res, next) => {
       });
     }
 
-    // Clear failed login counters
     if (employee.failedLoginAttempts || employee.lockUntil) {
       employee.failedLoginAttempts = 0;
       employee.lockUntil = null;
       await employee.save();
     }
 
-    // Employee must wait for manager approval
     if (employee.approvalStatus === "pending") {
       return res.status(403).json({
         message: "Your registration is waiting for manager approval.",
@@ -179,7 +162,6 @@ exports.loginEmployee = async (req, res, next) => {
       });
     }
 
-    // Employee ID and role must be assigned before login
     if (
       employee.accountRole === "employee" &&
       (!employee.employeeId || !employee.role)
@@ -192,15 +174,8 @@ exports.loginEmployee = async (req, res, next) => {
 
     const token = generateToken(employee);
 
-    res.clearCookie("managerToken", {
-      ...cookieOptions,
-      maxAge: undefined,
-    });
-
-    res.clearCookie("employeeToken", {
-      ...cookieOptions,
-      maxAge: undefined,
-    });
+    res.clearCookie("managerToken", cookieOptions);
+    res.clearCookie("employeeToken", cookieOptions);
 
     const cookieName =
       employee.accountRole === "manager"
@@ -229,8 +204,6 @@ exports.loginEmployee = async (req, res, next) => {
 };
 
 // POST /api/employees/register
-// Employee registers with name, email and password.
-// Manager assigns Employee ID and role later.
 exports.registerEmployee = async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
@@ -239,6 +212,7 @@ exports.registerEmployee = async (req, res, next) => {
 
     if (!name || !email || !password) {
       return res.status(400).json({
+        success: false,
         message: "Fill in your name, email and password.",
       });
     }
@@ -247,20 +221,16 @@ exports.registerEmployee = async (req, res, next) => {
 
     if (!emailPattern.test(email)) {
       return res.status(400).json({
+        success: false,
         message: "Enter a valid email address.",
       });
     }
 
-    const passwordError = validatePassword(password);
-
-    if (passwordError) {
-      return res.status(400).json({
-        message: passwordError,
-      });
-    }
+    if (!checkPassword(password, res)) return;
 
     if (await Employee.exists({ email })) {
       return res.status(409).json({
+        success: false,
         message: "This email is already registered.",
       });
     }
@@ -282,21 +252,25 @@ exports.registerEmployee = async (req, res, next) => {
       ip: req.ip,
     });
 
-    // Notify all managers about the new registration
+    // Save a notification for every manager.
     try {
       const managers = await Employee.find({
         accountRole: "manager",
       })
-        .select("name employeeId accountRole")
+        .select("_id name employeeId accountRole")
         .lean();
 
       const io = req.app.get("io");
 
-      await notifyAllManagers(io, managers, {
-        title: "New employee registration",
-        message: `${name} (${email}) is waiting for Employee ID and role assignment.`,
-        type: "employee_registered",
-      });
+      if (managers.length === 0) {
+        logger.warn("No managers found for registration notification.");
+      } else {
+        await notifyAllManagers(io, managers, {
+          title: "New employee registration",
+          message: `${name} (${email}) is waiting for Employee ID and role assignment.`,
+          type: "employee_registered",
+        });
+      }
     } catch (notificationError) {
       logger.error("Registration notification error", {
         message: notificationError.message,
@@ -306,12 +280,13 @@ exports.registerEmployee = async (req, res, next) => {
     return res.status(201).json({
       success: true,
       message:
-        "Registration submitted successfully. Please wait for the manager to assign your Employee ID and approve your account.",
+        "Account created successfully! Your registration request has been sent to the manager. Please wait for your Employee ID and approval.",
     });
   } catch (error) {
     if (error.code === 11000) {
       return res.status(409).json({
-        message: "This email is already registered.",
+        success: false,
+        message: "This email or Employee ID is already registered.",
       });
     }
 
@@ -322,15 +297,8 @@ exports.registerEmployee = async (req, res, next) => {
 // POST /api/employees/logout
 exports.logoutEmployee = async (req, res, next) => {
   try {
-    res.clearCookie("managerToken", {
-      ...cookieOptions,
-      maxAge: undefined,
-    });
-
-    res.clearCookie("employeeToken", {
-      ...cookieOptions,
-      maxAge: undefined,
-    });
+    res.clearCookie("managerToken", cookieOptions);
+    res.clearCookie("employeeToken", cookieOptions);
 
     logger.info("Logout", {
       type: "audit",
@@ -389,7 +357,6 @@ exports.getPendingEmployees = async (req, res, next) => {
 };
 
 // PATCH /api/employees/:id/approve
-// Manager must assign Employee ID and role before approval.
 exports.approveEmployee = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
@@ -406,7 +373,6 @@ exports.approveEmployee = async (req, res, next) => {
       });
     }
 
-    // Accept assignment details from the manager's approval request.
     const employeeId = String(
       req.body.employeeId || employee.employeeId || ""
     ).trim();
@@ -423,8 +389,7 @@ exports.approveEmployee = async (req, res, next) => {
 
     if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
       return res.status(400).json({
-        message:
-          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
+        message: "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
       });
     }
 
@@ -528,7 +493,6 @@ exports.getEmployeeById = async (req, res, next) => {
 };
 
 // POST /api/employees
-// Manager creates an already-approved employee account
 exports.createEmployee = async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
@@ -544,8 +508,7 @@ exports.createEmployee = async (req, res, next) => {
 
     if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
       return res.status(400).json({
-        message:
-          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
+        message: "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
       });
     }
 
@@ -555,13 +518,7 @@ exports.createEmployee = async (req, res, next) => {
       });
     }
 
-    const passwordError = validatePassword(password);
-
-    if (passwordError) {
-      return res.status(400).json({
-        message: passwordError,
-      });
-    }
+    if (!checkPassword(password, res)) return;
 
     if (await Employee.exists(byEmployeeId(employeeId))) {
       return res.status(409).json({
@@ -675,13 +632,7 @@ exports.updateEmployee = async (req, res, next) => {
 
     if (password !== undefined) {
       const newPassword = String(password);
-      const passwordError = validatePassword(newPassword);
-
-      if (passwordError) {
-        return res.status(400).json({
-          message: passwordError,
-        });
-      }
+      if (!checkPassword(newPassword, res)) return;
 
       employee.password = await bcrypt.hash(newPassword, 10);
       employee.failedLoginAttempts = 0;

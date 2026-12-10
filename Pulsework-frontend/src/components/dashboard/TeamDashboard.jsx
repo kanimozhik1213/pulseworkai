@@ -216,7 +216,7 @@ function TeamDashboardContent({ group, onBack }) {
     return () => {
       cancelled = true;
     };
-  }, [initialGroupId, group?.name, group?.type]);
+  }, [group, initialGroupId, group?.name, group?.type]);
 
   // LOAD PROJECT REPORTS
   const loadReports = async () => {
@@ -246,10 +246,40 @@ function TeamDashboardContent({ group, onBack }) {
   };
 
   useEffect(() => {
-    if (resolvedProjectId) {
-      loadReports();
+  if (!resolvedProjectId) return;
+
+  let cancelled = false;
+
+  const fetchReports = async () => {
+    try {
+      setLoadingReports(true);
+
+      const response = await api.get(
+        `/project-reports/${encodeURIComponent(resolvedProjectId)}`
+      );
+
+      if (cancelled) return;
+
+      const data = response.data;
+      setReports(data.reports || data.files || []);
+    } catch (error) {
+      if (cancelled) return;
+
+      console.error("Failed to load project reports:", error);
+      setReports([]);
+    } finally {
+      if (!cancelled) {
+        setLoadingReports(false);
+      }
     }
-  }, [resolvedProjectId]);
+  };
+
+  fetchReports();
+
+  return () => {
+    cancelled = true;
+  };
+}, [resolvedProjectId]);
 
   if (!group) return null;
 
