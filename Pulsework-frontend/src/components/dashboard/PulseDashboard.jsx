@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from "react";
+
 import {
   Sparkles,
   RefreshCw,
@@ -9,6 +10,7 @@ import {
   Users,
   CalendarDays,
 } from "lucide-react";
+
 import {
   BarChart,
   Bar,
@@ -19,7 +21,9 @@ import {
   Cell,
   CartesianGrid,
 } from "recharts";
+
 import { useApp } from "./AppContext";
+
 import {
   TypingText,
   Avatar,
@@ -27,6 +31,7 @@ import {
   CapacityMeter,
   PriorityBadge,
 } from "./ui";
+
 import {
   activeCount,
   workloadPct,
@@ -39,30 +44,65 @@ import {
   STATUS_LABEL,
 } from "./data";
 
-const imgs = import.meta.glob("../*/*.{png,jpg,jpeg,webp}", {
-  eager: true,
-  import: "default",
-});
+/* =====================================================
+   IMAGE LOADER
+   Searches all folders inside src
+===================================================== */
 
-const pick = (word) =>
-  Object.entries(imgs).find(([path]) =>
-    path.toLowerCase().includes(word)
-  )?.[1];
+const imgs = import.meta.glob(
+  "/src/**/*.{png,jpg,jpeg,webp,svg}",
+  {
+    eager: true,
+    import: "default",
+  }
+);
+
+const normalizePath = (path) =>
+  path.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const pick = (...words) => {
+  const files = Object.entries(imgs);
+
+  for (const word of words) {
+    const search = normalizePath(word);
+
+    const match = files.find(([path]) =>
+      normalizePath(path).includes(search)
+    );
+
+    if (match) return match[1];
+  }
+
+  return null;
+};
 
 const IMG = {
-  active: pick("task_blocks"),
+  active: pick("task_blocks", "taskblocks"),
   workload: pick("multitasking"),
   overdue: pick("overdue"),
   done: pick("success"),
-  todo: pick("todo_list"),
-  progress: pick("staircase"),
-  finished: pick("pencil_checklist"),
+  todo: pick("todo_list", "todolist", "todo"),
+  progress: pick("staircase", "progress"),
+  finished: pick(
+    "pencil_checklist",
+    "pencilchecklist",
+    "finished"
+  ),
 };
+
+/* =====================================================
+   PERSONAL INSIGHT
+===================================================== */
 
 function personalInsight(tasks, name) {
   const active = tasks.filter(isActive);
   const overdue = tasks.filter(isOverdue);
-  const rank = { High: 0, Medium: 1, Low: 2 };
+
+  const rank = {
+    High: 0,
+    Medium: 1,
+    Low: 2,
+  };
 
   const next = [...active].sort(
     (a, b) =>
@@ -92,6 +132,10 @@ function personalInsight(tasks, name) {
   };
 }
 
+/* =====================================================
+   KPI CARD
+===================================================== */
+
 function Kpi({ image, label, value, hint, color }) {
   return (
     <div className="d-panel relative min-h-[150px] overflow-hidden p-5">
@@ -107,6 +151,9 @@ function Kpi({ image, label, value, hint, color }) {
             maskImage:
               "linear-gradient(270deg,#000 45%,transparent 100%)",
           }}
+          onError={(e) => {
+            e.currentTarget.style.display = "none";
+          }}
         />
       )}
 
@@ -114,12 +161,22 @@ function Kpi({ image, label, value, hint, color }) {
         <span className="text-sm font-medium" style={{ color }}>
           {label}
         </span>
-        <p className="serif mt-2 text-5xl font-semibold">{value}</p>
-        <p className="d-muted mt-1 text-xs">{hint}</p>
+
+        <p className="serif mt-2 text-5xl font-semibold">
+          {value}
+        </p>
+
+        <p className="d-muted mt-1 text-xs">
+          {hint}
+        </p>
       </div>
     </div>
   );
 }
+
+/* =====================================================
+   LATEST ACTIVITY
+===================================================== */
 
 function LatestActivity({ latest }) {
   return (
@@ -130,17 +187,26 @@ function LatestActivity({ latest }) {
 
       {latest ? (
         <>
-          <p className="mt-1 text-sm leading-snug">{latest.text}</p>
+          <p className="mt-1 text-sm leading-snug">
+            {latest.text}
+          </p>
+
           <p className="d-muted mt-0.5 text-xs">
             {relTime(latest.time)}
           </p>
         </>
       ) : (
-        <p className="d-muted mt-1 text-sm">No activity yet.</p>
+        <p className="d-muted mt-1 text-sm">
+          No activity yet.
+        </p>
       )}
     </div>
   );
 }
+
+/* =====================================================
+   CAROUSEL DOTS
+===================================================== */
 
 function Dots({ count, index, onPick, label }) {
   if (count < 2) return null;
@@ -164,8 +230,13 @@ function Dots({ count, index, onPick, label }) {
   );
 }
 
+/* =====================================================
+   CAROUSEL ARROWS
+===================================================== */
+
 function Arrow({ side, onClick, label }) {
-  const Icon = side === "left" ? ChevronLeft : ChevronRight;
+  const Icon =
+    side === "left" ? ChevronLeft : ChevronRight;
 
   return (
     <button
@@ -181,8 +252,16 @@ function Arrow({ side, onClick, label }) {
   );
 }
 
-/* Manager employee carousel */
-function EmployeeCarousel({ employees, onOpen, onAdd, latest }) {
+/* =====================================================
+   MANAGER EMPLOYEE CAROUSEL
+===================================================== */
+
+function EmployeeCarousel({
+  employees,
+  onOpen,
+  onAdd,
+  latest,
+}) {
   const pages = [];
 
   for (let i = 0; i < employees.length; i += 2) {
@@ -201,7 +280,9 @@ function EmployeeCarousel({ employees, onOpen, onAdd, latest }) {
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
-    if (n < 2 || paused || reduce) return undefined;
+    if (n < 2 || paused || reduce) {
+      return undefined;
+    }
 
     const id = setInterval(() => {
       setIndex((v) => (v + 1) % n);
@@ -215,14 +296,23 @@ function EmployeeCarousel({ employees, onOpen, onAdd, latest }) {
       <div>
         <div className="grid h-64 place-items-center rounded-2xl border border-dashed border-[rgba(243,183,211,.25)] p-6 text-center">
           <div>
-            <Users size={36} className="mx-auto mb-3 text-[#d98aab]" />
+            <Users
+              size={36}
+              className="mx-auto mb-3 text-[#d98aab]"
+            />
+
             <p className="serif text-xl font-semibold">
               No employees yet
             </p>
+
             <p className="d-muted mt-1 text-sm">
               Add an employee and they will appear here.
             </p>
-            <button className="d-btn mt-4" onClick={onAdd}>
+
+            <button
+              className="d-btn mt-4"
+              onClick={onAdd}
+            >
               <UserPlus size={16} /> Add Employee
             </button>
           </div>
@@ -259,16 +349,20 @@ function EmployeeCarousel({ employees, onOpen, onAdd, latest }) {
                   title={`Open ${e.name}`}
                 >
                   <Avatar name={e.name} size={58} />
+
                   <span className="serif w-full truncate text-xl font-semibold leading-tight">
                     {e.name}
                   </span>
+
                   <span className="w-full truncate text-xs tracking-wider text-[#d98aab]">
                     {e.employeeId}
                   </span>
                 </button>
               ))}
 
-              {page.length === 1 && <div aria-hidden="true" />}
+              {page.length === 1 && (
+                <div aria-hidden="true" />
+              )}
             </div>
           ))}
         </div>
@@ -282,10 +376,13 @@ function EmployeeCarousel({ employees, onOpen, onAdd, latest }) {
                 setIndex((v) => (v - 1 + n) % n)
               }
             />
+
             <Arrow
               side="right"
               label="Next"
-              onClick={() => setIndex((v) => (v + 1) % n)}
+              onClick={() =>
+                setIndex((v) => (v + 1) % n)
+              }
             />
           </>
         )}
@@ -308,9 +405,13 @@ function EmployeeCarousel({ employees, onOpen, onAdd, latest }) {
   );
 }
 
-/* Employee status carousel */
+/* =====================================================
+   EMPLOYEE STATUS CAROUSEL
+===================================================== */
+
 function StatusCarousel({ slides, latest }) {
   const n = slides.length;
+
   const [index, setIndex] = useState(0);
 
   const visibleIndex = n > 0 ? index % n : 0;
@@ -320,7 +421,9 @@ function StatusCarousel({ slides, latest }) {
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
-    if (n < 2 || reduce) return undefined;
+    if (n < 2 || reduce) {
+      return undefined;
+    }
 
     const id = setInterval(() => {
       setIndex((v) => (v + 1) % n);
@@ -343,12 +446,27 @@ function StatusCarousel({ slides, latest }) {
               key={s.label}
               className="relative h-64 min-w-full bg-[#12060f]"
             >
-              {s.image && (
+              {s.image ? (
                 <img
                   src={s.image}
                   alt={s.label}
                   className="absolute inset-0 h-full w-full object-cover"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                  }}
                 />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#38152f] via-[#1b0b24] to-[#12060f]">
+                  <div className="text-center">
+                    <Sparkles
+                      size={42}
+                      className="mx-auto mb-3 text-[#d98aab]"
+                    />
+                    <p className="serif text-xl text-[#f3b7d3]">
+                      {s.label}
+                    </p>
+                  </div>
+                </div>
               )}
 
               <div className="absolute inset-0 bg-gradient-to-t from-[#12060f] via-[#12060f]/30 to-transparent" />
@@ -360,10 +478,14 @@ function StatusCarousel({ slides, latest }) {
                 >
                   {s.label}
                 </p>
+
                 <p className="serif text-4xl font-semibold leading-tight">
                   {s.value}
                 </p>
-                <p className="d-muted text-xs">{s.hint}</p>
+
+                <p className="d-muted text-xs">
+                  {s.hint}
+                </p>
               </div>
             </div>
           ))}
@@ -378,10 +500,13 @@ function StatusCarousel({ slides, latest }) {
                 setIndex((v) => (v - 1 + n) % n)
               }
             />
+
             <Arrow
               side="right"
               label="Next"
-              onClick={() => setIndex((v) => (v + 1) % n)}
+              onClick={() =>
+                setIndex((v) => (v + 1) % n)
+              }
             />
           </>
         )}
@@ -399,7 +524,10 @@ function StatusCarousel({ slides, latest }) {
   );
 }
 
-/* Manager employee details */
+/* =====================================================
+   MANAGER EMPLOYEE DETAILS
+===================================================== */
+
 function EmployeeDetail({ employee, tasks, onClose }) {
   const mine = tasks.filter(
     (t) => getAssigneeId(t) === employee.id
@@ -414,7 +542,11 @@ function EmployeeDetail({ employee, tasks, onClose }) {
   ];
 
   return (
-    <Modal title="Employee Details" onClose={onClose} wide>
+    <Modal
+      title="Employee Details"
+      onClose={onClose}
+      wide
+    >
       <div className="flex items-center gap-4">
         <Avatar name={employee.name} size={60} />
 
@@ -422,10 +554,14 @@ function EmployeeDetail({ employee, tasks, onClose }) {
           <h3 className="serif truncate text-3xl font-semibold leading-tight">
             {employee.name}
           </h3>
+
           <p className="text-sm tracking-wider text-[#d98aab]">
             {employee.employeeId}
           </p>
-          <p className="d-muted text-sm">{employee.role}</p>
+
+          <p className="d-muted text-sm">
+            {employee.role}
+          </p>
         </div>
       </div>
 
@@ -437,25 +573,32 @@ function EmployeeDetail({ employee, tasks, onClose }) {
             </span>
           ))
         ) : (
-          <span className="d-muted text-xs">No skills added</span>
+          <span className="d-muted text-xs">
+            No skills added
+          </span>
         )}
       </div>
 
       <div className="mt-5">
         <p className="d-muted mb-2 text-sm">
           Active tasks:{" "}
-          <span className="font-semibold text-white">{n}</span> · Total
-          assigned:{" "}
+          <span className="font-semibold text-white">
+            {n}
+          </span>{" "}
+          · Total assigned:{" "}
           <span className="font-semibold text-white">
             {mine.length}
           </span>
         </p>
+
         <CapacityMeter active={n} />
       </div>
 
       <div className="mt-6 grid gap-4 md:grid-cols-3">
         {sections.map(({ key, color }) => {
-          const list = mine.filter((t) => t.status === key);
+          const list = mine.filter(
+            (t) => t.status === key
+          );
 
           return (
             <div
@@ -469,7 +612,10 @@ function EmployeeDetail({ employee, tasks, onClose }) {
                 >
                   {STATUS_LABEL[key]}
                 </h4>
-                <span className="d-tag">{list.length}</span>
+
+                <span className="d-tag">
+                  {list.length}
+                </span>
               </div>
 
               {list.length === 0 ? (
@@ -511,7 +657,10 @@ function EmployeeDetail({ employee, tasks, onClose }) {
       </div>
 
       <div className="mt-5 flex justify-end">
-        <button className="d-btn-ghost" onClick={onClose}>
+        <button
+          className="d-btn-ghost"
+          onClick={onClose}
+        >
           Close
         </button>
       </div>
@@ -519,11 +668,23 @@ function EmployeeDetail({ employee, tasks, onClose }) {
   );
 }
 
+/* =====================================================
+   MAIN DASHBOARD
+===================================================== */
+
 export default function PulseDashboard({ onNavigate }) {
-  const { role, me, employees, tasks, activity } = useApp();
+  const {
+    role,
+    me,
+    employees,
+    tasks,
+    activity,
+  } = useApp();
+
   const manager = role === "manager";
 
   const [, setTick] = useState(0);
+
   const [loading, setLoading] = useState(false);
   const [seed, setSeed] = useState(0);
   const [openId, setOpenId] = useState(null);
@@ -545,11 +706,17 @@ export default function PulseDashboard({ onNavigate }) {
     }, 800);
   };
 
-  const todoCount = tasks.filter((t) => t.status === "todo").length;
+  const todoCount = tasks.filter(
+    (t) => t.status === "todo"
+  ).length;
+
   const progressCount = tasks.filter(
     (t) => t.status === "inprogress"
   ).length;
-  const doneCount = tasks.filter((t) => t.status === "done").length;
+
+  const doneCount = tasks.filter(
+    (t) => t.status === "done"
+  ).length;
 
   const activeTasks = tasks.filter(isActive).length;
   const overdue = tasks.filter(isOverdue).length;
@@ -664,12 +831,16 @@ export default function PulseDashboard({ onNavigate }) {
             <h3 className="serif text-2xl font-semibold">
               Your team is empty
             </h3>
+
             <p className="d-muted text-sm">
               Create your first employee account to start assigning tasks.
             </p>
           </div>
 
-          <button className="d-btn" onClick={() => onNavigate("team")}>
+          <button
+            className="d-btn"
+            onClick={() => onNavigate("team")}
+          >
             <UserPlus size={16} /> Create First Employee
           </button>
         </div>
@@ -705,7 +876,10 @@ export default function PulseDashboard({ onNavigate }) {
             ) : (
               <>
                 <p className="serif mt-1 text-2xl font-semibold leading-snug">
-                  <TypingText key={seed} text={insight.headline} />
+                  <TypingText
+                    key={seed}
+                    text={insight.headline}
+                  />
                 </p>
 
                 <ul className="mt-3 flex flex-wrap gap-2">
@@ -764,18 +938,21 @@ export default function PulseDashboard({ onNavigate }) {
                     stroke="rgba(243,183,211,.1)"
                     vertical={false}
                   />
+
                   <XAxis
                     dataKey="name"
                     stroke="#c9a5b6"
                     tickLine={false}
                     axisLine={false}
                   />
+
                   <YAxis
                     allowDecimals={false}
                     stroke="#c9a5b6"
                     tickLine={false}
                     axisLine={false}
                   />
+
                   <Tooltip
                     cursor={{
                       fill: "rgba(243,183,211,.06)",
@@ -787,9 +964,16 @@ export default function PulseDashboard({ onNavigate }) {
                       color: "#fbeaf2",
                     }}
                   />
-                  <Bar dataKey="tasks" radius={[8, 8, 0, 0]}>
+
+                  <Bar
+                    dataKey="tasks"
+                    radius={[8, 8, 0, 0]}
+                  >
                     {chartData.map((d) => (
-                      <Cell key={d.name} fill={d.color} />
+                      <Cell
+                        key={d.name}
+                        fill={d.color}
+                      />
                     ))}
                   </Bar>
                 </BarChart>

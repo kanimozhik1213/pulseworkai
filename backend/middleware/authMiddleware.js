@@ -11,28 +11,30 @@ const protect = async (req, res, next) => {
       ? authHeader.slice(7).trim()
       : null;
 
-    if (cookies.managerToken && cookies.employeeToken) {
-      return res.status(401).json({
-        message: "Invalid authentication state. Please login again.",
-      });
-    }
-
     let token = null;
     let expectedRole = null;
 
-    if (cookies.managerToken) {
-      token = cookies.managerToken;
-      expectedRole = "manager";
+    // IMPORTANT:
+    // Prefer the Bearer token sent by the frontend.
+    // This prevents an old browser cookie from overriding
+    // the currently logged-in account.
+    if (bearerToken) {
+      token = bearerToken;
+    } else if (cookies.managerToken && cookies.employeeToken) {
+      return res.status(401).json({
+        message: "Invalid authentication state. Please login again.",
+      });
     } else if (cookies.employeeToken) {
       token = cookies.employeeToken;
       expectedRole = "employee";
-    } else if (bearerToken) {
-      token = bearerToken;
+    } else if (cookies.managerToken) {
+      token = cookies.managerToken;
+      expectedRole = "manager";
     }
 
     if (!token) {
       return res.status(401).json({
-        message: "Not authorized. Please login.",
+        message: "Not authorized. Please login again.",
       });
     }
 
@@ -47,6 +49,12 @@ const protect = async (req, res, next) => {
       audience: "pulseworks-client",
     });
 
+    if (!decoded.id) {
+      return res.status(401).json({
+        message: "Invalid authentication token.",
+      });
+    }
+
     const employee = await Employee.findById(decoded.id)
       .select("-password")
       .lean();
@@ -57,17 +65,24 @@ const protect = async (req, res, next) => {
       });
     }
 
-    const actualRole = String(employee.accountRole || "").toLowerCase();
+    const actualRole = String(
+      employee.accountRole || ""
+    ).toLowerCase();
 
-    if (expectedRole && actualRole !== expectedRole) {
+    if (!["manager", "employee"].includes(actualRole)) {
       return res.status(403).json({
-        message:
-          expectedRole === "manager"
-            ? "Employee cookie required."
-            : "Manager cookie required.",
+        message: "Invalid account role. Contact your manager.",
       });
     }
 
+    // Validate cookie role only when using cookie authentication.
+    if (expectedRole && actualRole !== expectedRole) {
+      return res.status(403).json({
+        message: "Account role mismatch. Please login again.",
+      });
+    }
+
+    // Validate the JWT role against the database role.
     if (
       decoded.role &&
       String(decoded.role).toLowerCase() !== actualRole

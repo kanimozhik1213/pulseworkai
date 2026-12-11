@@ -15,11 +15,11 @@ const {
   uploadProjectReport,
   getProjectReports,
   askProjectReportAI,
+  deleteProjectReport,
 } = require("../controller/projectReportController");
 
 router.use(protect);
 
-// Validate project ID
 router.param("projectId", (req, res, next, id) => {
   if (!mongoose.isValidObjectId(id)) {
     return res.status(400).json({
@@ -31,7 +31,7 @@ router.param("projectId", (req, res, next, id) => {
   next();
 });
 
-// Manager uploads a report
+// Manager uploads report
 router.post(
   "/:projectId",
   managerOnly,
@@ -39,16 +39,23 @@ router.post(
   uploadProjectReport
 );
 
-// Project members view reports
+// Manager and project members view reports
 router.get(
   "/:projectId",
   getProjectReports
 );
 
-// Project members ask AI questions
+// Project members ask questions using RAG
 router.post(
   "/:projectId/ask",
   askProjectReportAI
+);
+
+// Manager deletes report and Pinecone vectors
+router.delete(
+  "/:projectId/:reportId",
+  managerOnly,
+  deleteProjectReport
 );
 
 module.exports = router;

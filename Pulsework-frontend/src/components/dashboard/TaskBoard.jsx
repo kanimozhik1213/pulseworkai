@@ -1,184 +1,1103 @@
-import { useState } from "react";
-import { LayoutGrid, List, Plus, Trash2, ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
+
+import { useEffect, useState, useCallback } from "react";
+
+import {
+  LayoutGrid,
+  List,
+  Plus,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  CalendarDays,
+  UserCheck,
+  UserX,
+  RefreshCw,
+  Users,
+  CheckCircle2,
+  MessageSquareWarning,
+  Clock,
+  Send,
+  X,
+} from "lucide-react";
+
 import { useApp } from "./AppContext";
 import { Avatar, PriorityBadge } from "./ui";
 import CreateTaskModal from "./CreateTaskModal";
 import { isOverdue, STATUS_LABEL } from "./data";
+import api from "../../config/api";
+
+/* =====================================================
+   TASK BOARD COLUMNS
+===================================================== */
 
 const COLS = [
   { key: "todo", label: "To-Do" },
   { key: "inprogress", label: "In Progress" },
+  { key: "pending_approval", label: "Pending Approval" },
+  { key: "revision_requested", label: "Changes Requested" },
   { key: "done", label: "Done" },
 ];
 
-function TaskCard({ task }) {
-  const { employees, moveTask, deleteTask, toggleSubtask, canEdit, role } = useApp();
-  const owner = employees.find((e) => e.id === task.assignedTo);
+/* =====================================================
+   HELPERS
+===================================================== */
+
+function getEmployeesFromResponse(response) {
+  const data = response?.data;
+
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.employees)) return data.employees;
+  if (Array.isArray(data?.pendingEmployees)) return data.pendingEmployees;
+  if (Array.isArray(data?.data)) return data.data;
+
+  return [];
+}
+
+function getApiError(error) {
+  const message = error?.response?.data?.message;
+
+  return typeof message === "string"
+    ? message
+    : "Something went wrong. Please try again.";
+}
+
+function getTaskId(task) {
+  return task?.id || task?._id;
+}
+
+/* =====================================================
+   EMPLOYEE APPROVAL MANAGEMENT
+===================================================== */
+
+function EmployeeApprovals() {
+  const [pendingEmployees, setPendingEmployees] = useState([]);
+  const [approvedEmployees, setApprovedEmployees] = useState([]);
+  const [drafts, setDrafts] = useState({});
+
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState("");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const loadEmployees = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const [pendingResponse, approvedResponse] =
+        await Promise.all([
+          api.get("/employees/pending"),
+          api.get("/employees"),
+        ]);
+
+      const pending = getEmployeesFromResponse(pendingResponse);
+      const approved = getEmployeesFromResponse(approvedResponse);
+
+      setPendingEmployees(
+        pending.filter(
+          (employee) =>
+            employee.accountRole !== "manager" &&
+            employee.approvalStatus !== "approved"
+        )
+      );
+
+      setApprovedEmployees(
+        approved.filter(
+          (employee) =>
+            employee.accountRole !== "manager" &&
+            employee.approvalStatus !== "pending" &&
+            employee.approvalStatus !== "rejected"
+        )
+      );
+
+      setDrafts((previous) => {
+        const updated = { ...previous };
+
+        pending.forEach((employee) => {
+          if (!updated[employee._id]) {
+            updated[employee._id] = {
+              employeeId: "",
+              role: "",
+            };
+          }
+        });
+
+        return updated;
+      });
+    } catch (err) {
+      setError(getApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadEmployees();
+  }, [loadEmployees]);
+
+  const updateDraft = (id, field, value) => {
+    setDrafts((previous) => ({
+      ...previous,
+      [id]: {
+        ...previous[id],
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleApprove = async (employee) => {
+    const id = employee._id;
+    const draft = drafts[id] || {};
+
+    const employeeId = draft.employeeId?.trim();
+    const role = draft.role?.trim();
+
+    if (!employeeId || !role) {
+      setError("Please enter Employee ID and Job Role.");
+      setMessage("");
+      return;
+    }
+
+    try {
+      setBusyId(id);
+      setError("");
+      setMessage("");
+
+      await api.patch(`/employees/${id}/approve`, {
+        employeeId,
+        role,
+      });
+
+      setMessage(`${employee.name} has been approved successfully.`);
+
+      await loadEmployees();
+    } catch (err) {
+      setError(getApiError(err));
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const handleReject = async (employee) => {
+    const id = employee._id;
+
+    try {
+      setBusyId(id);
+      setError("");
+      setMessage("");
+
+      await api.patch(`/employees/${id}/reject`);
+
+      setMessage(`${employee.name} registration has been rejected.`);
+
+      await loadEmployees();
+    } catch (err) {
+      setError(getApiError(err));
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="d-panel p-5 md:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs tracking-[0.25em] text-[#d98aab]">
+              EMPLOYEE MANAGEMENT
+            </p>
+
+            <h2 className="serif mt-1 text-3xl font-semibold">
+              Employee Approvals
+            </h2>
+
+            <p className="d-muted mt-1 text-sm">
+              Manage new employee registrations and approved accounts.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            className="d-btn-ghost"
+            onClick={loadEmployees}
+            disabled={loading || Boolean(busyId)}
+          >
+            <RefreshCw
+              size={15}
+              className={loading ? "animate-spin" : ""}
+            />
+            Refresh
+          </button>
+        </div>
+
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-amber-400/20 bg-amber-500/10 p-4">
+            <p className="text-sm text-amber-300">
+              Pending Registrations
+            </p>
+
+            <p className="mt-1 text-3xl font-semibold text-white">
+              {pendingEmployees.length}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-green-400/20 bg-green-500/10 p-4">
+            <p className="text-sm text-green-300">
+              Approved Employees
+            </p>
+
+            <p className="mt-1 text-3xl font-semibold text-white">
+              {approvedEmployees.length}
+            </p>
+          </div>
+        </div>
+
+        {error && (
+          <p
+            role="alert"
+            className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-[#fca5a5]"
+          >
+            {error}
+          </p>
+        )}
+
+        {message && (
+          <p
+            role="status"
+            className="mt-4 rounded-xl border border-green-400/30 bg-green-500/10 p-3 text-sm text-green-300"
+          >
+            {message}
+          </p>
+        )}
+      </div>
+
+      <section className="d-panel p-5 md:p-6">
+        <div className="mb-5 flex items-center gap-2">
+          <UserCheck size={20} className="text-amber-300" />
+
+          <h2 className="serif text-2xl font-semibold">
+            Pending Approvals
+          </h2>
+
+          <span className="d-tag">{pendingEmployees.length}</span>
+        </div>
+
+        {loading ? (
+          <p className="d-muted py-6 text-center">
+            Loading registrations...
+          </p>
+        ) : pendingEmployees.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[rgba(243,183,211,.22)] p-7 text-center">
+            <UserCheck
+              size={28}
+              className="mx-auto mb-2 text-[#d98aab]"
+            />
+
+            <p className="serif text-xl font-semibold">
+              No Pending Approvals
+            </p>
+
+            <p className="d-muted mt-1 text-sm">
+              New employee registrations will appear here.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {pendingEmployees.map((employee) => {
+              const id = employee._id;
+
+              const draft = drafts[id] || {
+                employeeId: "",
+                role: "",
+              };
+
+              const isBusy = busyId === id;
+
+              return (
+                <div key={id} className="d-card">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-semibold text-base">
+                        {employee.name}
+                      </h3>
+
+                      <p className="d-muted mt-1 text-sm">
+                        {employee.email}
+                      </p>
+                    </div>
+
+                    <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-300">
+                      Pending
+                    </span>
+                  </div>
+
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        className="d-label"
+                        htmlFor={`employee-id-${id}`}
+                      >
+                        Employee ID
+                      </label>
+
+                      <input
+                        id={`employee-id-${id}`}
+                        className="d-field"
+                        placeholder="Example: EMP001"
+                        value={draft.employeeId}
+                        disabled={isBusy}
+                        onChange={(event) =>
+                          updateDraft(id, "employeeId", event.target.value)
+                        }
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        className="d-label"
+                        htmlFor={`employee-role-${id}`}
+                      >
+                        Job Role
+                      </label>
+
+                      <input
+                        id={`employee-role-${id}`}
+                        className="d-field"
+                        placeholder="Example: Frontend Developer"
+                        value={draft.role}
+                        disabled={isBusy}
+                        onChange={(event) =>
+                          updateDraft(id, "role", event.target.value)
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[rgba(243,183,211,.12)] pt-3">
+                    <button
+                      type="button"
+                      className="d-btn-ghost"
+                      disabled={isBusy}
+                      onClick={() => handleReject(employee)}
+                    >
+                      <UserX size={15} />
+                      Reject
+                    </button>
+
+                    <button
+                      type="button"
+                      className="d-btn"
+                      disabled={isBusy}
+                      onClick={() => handleApprove(employee)}
+                    >
+                      <UserCheck size={15} />
+                      {isBusy ? "Processing..." : "Approve Employee"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="d-panel p-5 md:p-6">
+        <div className="mb-5 flex items-center gap-2">
+          <Users size={20} className="text-green-300" />
+
+          <h2 className="serif text-2xl font-semibold">
+            Approved Employees
+          </h2>
+
+          <span className="d-tag">{approvedEmployees.length}</span>
+        </div>
+
+        {loading ? (
+          <p className="d-muted py-6 text-center">
+            Loading approved employees...
+          </p>
+        ) : approvedEmployees.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[rgba(243,183,211,.22)] p-7 text-center">
+            <Users
+              size={28}
+              className="mx-auto mb-2 text-[#d98aab]"
+            />
+
+            <p className="serif text-xl font-semibold">
+              No Approved Employees Yet
+            </p>
+
+            <p className="d-muted mt-1 text-sm">
+              Approved registrations will appear here.
+            </p>
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {approvedEmployees.map((employee) => (
+              <div
+                key={employee._id}
+                className="d-card flex items-center gap-3"
+              >
+                <Avatar
+                  name={employee.name}
+                  size={42}
+                  imageUrl={employee.profileImage?.url || ""}
+                />
+
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate font-semibold">
+                    {employee.name}
+                  </h3>
+
+                  <p className="d-muted truncate text-xs">
+                    {employee.email}
+                  </p>
+
+                  <p className="mt-1 text-xs text-[#f3b7d3]">
+                    {employee.employeeId || "No Employee ID"} ·{" "}
+                    {employee.role || "No Job Role"}
+                  </p>
+                </div>
+
+                <span className="rounded-full border border-green-400/30 bg-green-500/10 px-2 py-1 text-xs text-green-300">
+                  Approved
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* =====================================================
+   TASK CARD
+===================================================== */
+
+function TaskCard({ task, onTaskAction }) {
+  const {
+    employees,
+    moveTask,
+    deleteTask,
+    toggleSubtask,
+    canEdit,
+    role,
+  } = useApp();
+
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [showRevisionForm, setShowRevisionForm] = useState(false);
+  const [correctionMessage, setCorrectionMessage] = useState("");
+
+  const owner = employees.find(
+    (employee) => employee.id === task.assignedTo
+  );
+
   const editable = canEdit(task);
-  const idx = COLS.findIndex((c) => c.key === task.status);
+  const taskId = getTaskId(task);
+
   const overdue = isOverdue(task);
+
+  const isPending = task.status === "pending_approval";
+  const isRevision = task.status === "revision_requested";
+
+  // Manager approves submitted work.
+  const handleApprove = async () => {
+    try {
+      setBusy(true);
+      setActionError("");
+
+      await api.post(`/tasks/${taskId}/approve`);
+
+      onTaskAction("Task approved successfully.");
+    } catch (error) {
+      setActionError(getApiError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Open the inline correction form.
+  const handleOpenRevisionForm = () => {
+    setActionError("");
+    setCorrectionMessage("");
+    setShowRevisionForm(true);
+  };
+
+  // Send correction instructions to the backend.
+  const handleRequestChanges = async () => {
+    const message = correctionMessage.trim();
+
+    if (!message) {
+      setActionError("Please enter the changes required from the employee.");
+      return;
+    }
+
+    try {
+      setBusy(true);
+      setActionError("");
+
+      await api.post(`/tasks/${taskId}/revision`, {
+        message,
+      });
+
+      setShowRevisionForm(false);
+      setCorrectionMessage("");
+
+      onTaskAction(
+        "Changes requested successfully. The employee has been notified."
+      );
+    } catch (error) {
+      setActionError(getApiError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Employee submits or resubmits completed work.
+  const handleSubmit = async () => {
+    try {
+      setBusy(true);
+      setActionError("");
+
+      await api.post(`/tasks/${taskId}/submit`);
+
+      onTaskAction("Task submitted for manager approval.");
+    } catch (error) {
+      setActionError(getApiError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div
       className="d-card"
-      draggable={editable}
-      onDragStart={(e) => e.dataTransfer.setData("text/plain", task.id)}
-      style={{ cursor: editable ? "grab" : "default" }}
+      draggable={role === "manager" && editable && !isPending}
+      onDragStart={(event) =>
+        event.dataTransfer.setData("text/plain", taskId)
+      }
+      style={{
+        cursor:
+          role === "manager" && editable && !isPending
+            ? "grab"
+            : "default",
+      }}
     >
       <div className="flex items-start justify-between gap-2">
-        <h3 className="text-[0.95rem] font-semibold leading-snug">{task.title}</h3>
+        <h3 className="text-[0.95rem] font-semibold leading-snug">
+          {task.title}
+        </h3>
+
         <PriorityBadge priority={task.priority} />
       </div>
 
-      {task.description && <p className="d-muted mt-1 text-xs">{task.description}</p>}
+      {task.description && (
+        <p className="d-muted mt-1 text-xs">
+          {task.description}
+        </p>
+      )}
 
       {task.tags?.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {task.tags.map((t) => <span key={t} className="d-tag">{t}</span>)}
+          {task.tags.map((tag) => (
+            <span key={tag} className="d-tag">
+              {tag}
+            </span>
+          ))}
         </div>
       )}
 
       {task.subtasks?.length > 0 && (
         <ul className="mt-3 space-y-1">
-          {task.subtasks.map((s) => (
-            <li key={s.id} className="flex items-center gap-2 text-xs">
+          {task.subtasks.map((subtask) => (
+            <li
+              key={subtask.id}
+              className="flex items-center gap-2 text-xs"
+            >
               <input
                 type="checkbox"
-                checked={s.done}
+                checked={subtask.done}
                 disabled={!editable}
-                onChange={() => toggleSubtask(task.id, s.id)}
+                onChange={() =>
+                  toggleSubtask(taskId, subtask.id)
+                }
                 className="accent-[#ff4d9d]"
               />
-              <span className={s.done ? "d-muted line-through" : ""}>{s.text}</span>
+
+              <span
+                className={
+                  subtask.done ? "d-muted line-through" : ""
+                }
+              >
+                {subtask.text}
+              </span>
             </li>
           ))}
         </ul>
       )}
 
-      <div className="mt-3 flex items-center justify-between text-xs">
-        <span className={`flex items-center gap-1 ${overdue ? "font-semibold text-[#fca5a5]" : "d-muted"}`}>
+      {/* CORRECTION MESSAGE FOR EMPLOYEE */}
+
+      {isRevision && (
+        <div className="mt-3 rounded-xl border border-orange-400/30 bg-orange-500/10 p-3">
+          <div className="flex items-center gap-2 text-orange-300">
+            <MessageSquareWarning size={16} />
+
+            <span className="text-xs font-semibold">
+              Changes Requested
+            </span>
+          </div>
+
+          <p className="mt-2 whitespace-pre-wrap text-sm text-orange-100">
+            {task.correctionMessage ||
+              "Please review the task and make the required changes."}
+          </p>
+        </div>
+      )}
+
+      {/* PENDING MESSAGE */}
+
+      {isPending && (
+        <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3">
+          <div className="flex items-center gap-2 text-amber-300">
+            <Clock size={16} />
+
+            <span className="text-xs font-semibold">
+              Waiting for manager approval
+            </span>
+          </div>
+
+          <p className="mt-1 text-xs text-amber-100/80">
+            {role === "manager"
+              ? "Review the employee's submission below."
+              : "Your work has been submitted successfully. Please wait for your manager."}
+          </p>
+        </div>
+      )}
+
+      <div className="mt-3 flex items-center justify-between gap-2 text-xs">
+        <span
+          className={`flex items-center gap-1 ${
+            overdue ? "font-semibold text-[#fca5a5]" : "d-muted"
+          }`}
+        >
           <CalendarDays size={13} />
+
           {task.dueDate || "No date"}
+
           {overdue && " (overdue)"}
         </span>
+
         <span className="flex items-center gap-1.5">
-          {owner ? <Avatar name={owner.name} size={22} /> : (
-            <span className="grid h-[22px] w-[22px] place-items-center rounded-full border border-dashed border-[#d98aab] text-[10px]">?</span>
+          {owner ? (
+            <Avatar name={owner.name} size={22} />
+          ) : (
+            <span className="grid h-[22px] w-[22px] place-items-center rounded-full border border-dashed border-[#d98aab] text-[10px]">
+              ?
+            </span>
           )}
-          <span className="d-muted">{owner ? owner.name : "Unassigned"}</span>
+
+          <span className="d-muted">
+            {owner ? owner.name : "Unassigned"}
+          </span>
         </span>
       </div>
 
-      {editable && (
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[rgba(243,183,211,.12)] pt-3">
-          <div className="flex gap-1.5">
+      {/* MANAGER APPROVAL BUTTONS */}
+
+      {role === "manager" && isPending && (
+        <div className="mt-4 space-y-2 border-t border-[rgba(243,183,211,.12)] pt-3">
+          <button
+            type="button"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={handleApprove}
+            disabled={busy || showRevisionForm}
+          >
+            <CheckCircle2 size={16} />
+
+            {busy ? "Processing..." : "Approve Task"}
+          </button>
+
+          {!showRevisionForm ? (
             <button
-              className="d-btn-ghost !px-2 !py-1 text-xs"
-              disabled={idx === 0}
-              onClick={() => moveTask(task.id, COLS[idx - 1].key)}
-              title="Move back"
+              type="button"
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-orange-400/30 bg-orange-500/10 px-4 py-2.5 text-sm font-semibold text-orange-300 transition hover:bg-orange-500/20 disabled:opacity-50"
+              onClick={handleOpenRevisionForm}
+              disabled={busy}
             >
-              <ChevronLeft size={14} />
+              <MessageSquareWarning size={16} />
+              Request Changes
             </button>
-            <button
-              className="d-btn-ghost !px-3 !py-1 text-xs"
-              disabled={idx === COLS.length - 1}
-              onClick={() => moveTask(task.id, COLS[idx + 1].key)}
-            >
-              {idx < COLS.length - 1 ? `Move to ${COLS[idx + 1].label}` : "Completed"} <ChevronRight size={14} />
-            </button>
-          </div>
-          {role === "manager" && (
-            <button
-              className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
-              onClick={() => deleteTask(task.id)}
-              title="Delete task"
-            >
-              <Trash2 size={15} />
-            </button>
+          ) : (
+            <div className="rounded-xl border border-orange-400/30 bg-orange-500/10 p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-orange-300">
+                  <MessageSquareWarning size={17} />
+
+                  <span className="text-sm font-semibold">
+                    Request Changes
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRevisionForm(false);
+                    setCorrectionMessage("");
+                    setActionError("");
+                  }}
+                  disabled={busy}
+                  className="rounded-lg p-1 text-orange-200 hover:bg-orange-500/20 disabled:opacity-50"
+                  aria-label="Close correction form"
+                >
+                  <X size={17} />
+                </button>
+              </div>
+
+              <label
+                htmlFor={`correction-${taskId}`}
+                className="mb-2 block text-xs font-medium text-orange-100"
+              >
+                Explain what the employee needs to correct
+              </label>
+
+              <textarea
+                id={`correction-${taskId}`}
+                rows={4}
+                value={correctionMessage}
+                onChange={(event) =>
+                  setCorrectionMessage(event.target.value)
+                }
+                placeholder="Example: Please improve the Figma wireframes, correct the alignment and update the design..."
+                disabled={busy}
+                className="w-full resize-y rounded-xl border border-orange-300/20 bg-[#190d1b] px-3 py-3 text-sm text-white outline-none placeholder:text-[#b99aaa] focus:border-orange-300/60 disabled:opacity-60"
+              />
+
+              <p className="mt-2 text-xs text-orange-100/70">
+                The employee will receive these instructions.
+              </p>
+
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  className="d-btn-ghost"
+                  onClick={() => {
+                    setShowRevisionForm(false);
+                    setCorrectionMessage("");
+                    setActionError("");
+                  }}
+                  disabled={busy}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRequestChanges}
+                  disabled={busy || !correctionMessage.trim()}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Send size={15} />
+
+                  {busy ? "Sending..." : "Send Request"}
+                </button>
+              </div>
+            </div>
           )}
         </div>
+      )}
+
+      {/* EMPLOYEE SUBMIT / RESUBMIT */}
+
+      {role === "employee" &&
+        editable &&
+        (task.status === "inprogress" || isRevision) && (
+          <button
+            type="button"
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#b8386d] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#d94d87] disabled:opacity-50"
+            onClick={handleSubmit}
+            disabled={busy}
+          >
+            <Send size={16} />
+
+            {busy
+              ? "Submitting..."
+              : isRevision
+                ? "Resubmit for Approval"
+                : "Submit for Approval"}
+          </button>
+        )}
+
+      {/* TASK MOVEMENT */}
+
+      {editable &&
+        !isPending &&
+        !isRevision &&
+        task.status !== "done" && (
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-[rgba(243,183,211,.12)] pt-3">
+            {role === "employee" && task.status === "todo" ? (
+              <button
+                type="button"
+                className="d-btn-ghost !px-3 !py-1 text-xs"
+                onClick={() => moveTask(taskId, "inprogress")}
+              >
+                Start Task <ChevronRight size={14} />
+              </button>
+            ) : (
+              role === "manager" && (
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    className="d-btn-ghost !px-2 !py-1 text-xs"
+                    onClick={() => moveTask(taskId, "todo")}
+                    disabled={task.status === "todo"}
+                    title="Move to To-Do"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="d-btn-ghost !px-3 !py-1 text-xs"
+                    onClick={() =>
+                      moveTask(
+                        taskId,
+                        task.status === "todo" ? "inprogress" : "done"
+                      )
+                    }
+                  >
+                    {task.status === "todo"
+                      ? "Move to In Progress"
+                      : "Move to Done"}
+
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )
+            )}
+
+            {role === "manager" && (
+              <button
+                type="button"
+                className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
+                onClick={() => deleteTask(taskId)}
+                title="Delete task"
+              >
+                <Trash2 size={15} />
+              </button>
+            )}
+          </div>
+        )}
+
+      {/* DELETE FOR MANAGER ON OTHER STATUSES */}
+
+      {role === "manager" && task.status === "done" && (
+        <div className="mt-3 flex justify-end border-t border-[rgba(243,183,211,.12)] pt-3">
+          <button
+            type="button"
+            className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
+            onClick={() => deleteTask(taskId)}
+            title="Delete task"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      )}
+
+      {actionError && (
+        <p
+          role="alert"
+          className="mt-3 rounded-lg border border-red-400/30 bg-red-500/10 p-2 text-xs text-red-300"
+        >
+          {actionError}
+        </p>
       )}
     </div>
   );
 }
 
+/* =====================================================
+   MAIN TASK BOARD
+===================================================== */
+
 export default function TaskBoard() {
-  const { role, employees, visibleTasks, moveTask, canEdit } = useApp();
+  const {
+    role,
+    employees,
+    visibleTasks,
+    moveTask,
+    canEdit,
+  } = useApp();
+
   const [mode, setMode] = useState("kanban");
   const [creating, setCreating] = useState(false);
   const [over, setOver] = useState(null);
+  const [notice, setNotice] = useState("");
 
-  const handleDrop = (e, status) => {
-    e.preventDefault();
-    const id = e.dataTransfer.getData("text/plain");
-    const t = visibleTasks.find((x) => x.id === id);
-    if (t && canEdit(t)) moveTask(id, status);
+  const handleTaskAction = (message) => {
+    setNotice(message);
+
+    // Reload from backend so the updated task status is reflected.
+    window.setTimeout(() => {
+      window.location.reload();
+    }, 700);
+  };
+
+  const handleDrop = (event, status) => {
+    event.preventDefault();
+
+    const id = event.dataTransfer.getData("text/plain");
+
+    const task = visibleTasks.find(
+      (item) => getTaskId(item) === id
+    );
+
+    if (
+      role === "manager" &&
+      task &&
+      canEdit(task) &&
+      ["todo", "inprogress", "done"].includes(status)
+    ) {
+      moveTask(id, status);
+    }
+
     setOver(null);
   };
 
   return (
     <div className="space-y-5">
+      {/* MANAGER EMPLOYEE APPROVALS */}
+
+      {role === "manager" && <EmployeeApprovals />}
+
+      {/* TASK BOARD HEADER */}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="d-muted text-sm">
           {role === "manager"
-            ? "Drag cards between columns or use the move buttons."
-            : "Showing only tasks assigned to you. Mark them complete when done."}
+            ? "Review employee submissions, approve completed work or request changes."
+            : "View your assigned tasks, submit completed work and track manager feedback."}
         </p>
 
         <div className="flex items-center gap-2">
           <div className="flex overflow-hidden rounded-full border border-[#d98aab]">
             <button
+              type="button"
               onClick={() => setMode("kanban")}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-sm ${mode === "kanban" ? "bg-[#b8386d] text-white" : "text-[#f3b7d3]"}`}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-sm ${
+                mode === "kanban"
+                  ? "bg-[#b8386d] text-white"
+                  : "text-[#f3b7d3]"
+              }`}
             >
-              <LayoutGrid size={15} /> Board
+              <LayoutGrid size={15} />
+              Board
             </button>
+
             <button
+              type="button"
               onClick={() => setMode("list")}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-sm ${mode === "list" ? "bg-[#b8386d] text-white" : "text-[#f3b7d3]"}`}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-sm ${
+                mode === "list"
+                  ? "bg-[#b8386d] text-white"
+                  : "text-[#f3b7d3]"
+              }`}
             >
-              <List size={15} /> List
+              <List size={15} />
+              List
             </button>
           </div>
 
           {role === "manager" && (
-            <button className="d-btn" onClick={() => setCreating(true)}>
-              <Plus size={16} /> Quick Create
+            <button
+              type="button"
+              className="d-btn"
+              onClick={() => setCreating(true)}
+            >
+              <Plus size={16} />
+              Quick Create
             </button>
           )}
         </div>
       </div>
 
+      {notice && (
+        <div
+          role="status"
+          className="rounded-xl border border-green-400/30 bg-green-500/10 p-3 text-sm text-green-300"
+        >
+          {notice}
+          <span className="ml-2 text-xs text-green-200/70">
+            Refreshing task board...
+          </span>
+        </div>
+      )}
+
+      {/* EMPTY TASK MESSAGE */}
+
       {visibleTasks.length === 0 && (
         <div className="d-panel p-10 text-center">
-          <p className="serif text-2xl font-semibold">No tasks here yet</p>
+          <p className="serif text-2xl font-semibold">
+            No tasks here yet
+          </p>
+
           <p className="d-muted mt-1 text-sm">
-            {role === "manager" ? "Click Quick Create to add the first task." : "Nothing is assigned to you right now."}
+            {role === "manager"
+              ? "Click Quick Create to add the first task."
+              : "Nothing is assigned to you right now."}
           </p>
         </div>
       )}
 
+      {/* KANBAN VIEW */}
+
       {visibleTasks.length > 0 && mode === "kanban" && (
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid gap-4 xl:grid-cols-3">
           {COLS.map((col) => {
-            const items = visibleTasks.filter((t) => t.status === col.key);
+            const items = visibleTasks.filter(
+              (task) => task.status === col.key
+            );
+
             return (
               <div
                 key={col.key}
                 className={`d-col ${over === col.key ? "over" : ""}`}
-                onDragOver={(e) => { e.preventDefault(); setOver(col.key); }}
+                onDragOver={(event) => {
+                  if (role === "manager") {
+                    event.preventDefault();
+                    setOver(col.key);
+                  }
+                }}
                 onDragLeave={() => setOver(null)}
-                onDrop={(e) => handleDrop(e, col.key)}
+                onDrop={(event) => handleDrop(event, col.key)}
               >
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 className="serif text-xl font-semibold">{col.label}</h2>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="serif text-xl font-semibold">
+                    {col.label}
+                  </h2>
+
                   <span className="d-tag">{items.length}</span>
                 </div>
+
                 <div className="space-y-3">
-                  {items.map((t) => <TaskCard key={t.id} task={t} />)}
+                  {items.map((task) => (
+                    <TaskCard
+                      key={getTaskId(task)}
+                      task={task}
+                      onTaskAction={handleTaskAction}
+                    />
+                  ))}
+
                   {items.length === 0 && (
-                    <p className="d-muted py-8 text-center text-sm">Drop a task here</p>
+                    <p className="d-muted py-8 text-center text-sm">
+                      {col.key === "pending_approval"
+                        ? "No tasks waiting for approval"
+                        : col.key === "revision_requested"
+                          ? "No changes requested"
+                          : "No tasks here"}
+                    </p>
                   )}
                 </div>
               </div>
@@ -187,9 +1106,11 @@ export default function TaskBoard() {
         </div>
       )}
 
+      {/* LIST VIEW */}
+
       {visibleTasks.length > 0 && mode === "list" && (
         <div className="d-panel overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
+          <table className="w-full min-w-[700px] text-left text-sm">
             <thead className="d-muted text-xs uppercase tracking-widest">
               <tr>
                 <th className="p-4">Task</th>
@@ -199,26 +1120,60 @@ export default function TaskBoard() {
                 <th className="p-4">Status</th>
               </tr>
             </thead>
+
             <tbody>
-              {visibleTasks.map((t) => {
-                const owner = employees.find((e) => e.id === t.assignedTo);
+              {visibleTasks.map((task) => {
+                const owner = employees.find(
+                  (employee) => employee.id === task.assignedTo
+                );
+
                 return (
-                  <tr key={t.id} className="border-t border-[rgba(243,183,211,.1)]">
-                    <td className="p-4 font-medium">{t.title}</td>
-                    <td className="p-4">{owner ? owner.name : <span className="d-muted">Unassigned</span>}</td>
-                    <td className="p-4"><PriorityBadge priority={t.priority} /></td>
-                    <td className={`p-4 ${isOverdue(t) ? "font-semibold text-[#fca5a5]" : ""}`}>{t.dueDate || "-"}</td>
+                  <tr
+                    key={getTaskId(task)}
+                    className="border-t border-[rgba(243,183,211,.1)]"
+                  >
+                    <td className="p-4 font-medium">
+                      {task.title}
+                    </td>
+
                     <td className="p-4">
-                      <select
-                        className="d-field !w-auto"
-                        value={t.status}
-                        disabled={!canEdit(t)}
-                        onChange={(e) => moveTask(t.id, e.target.value)}
+                      {owner ? (
+                        owner.name
+                      ) : (
+                        <span className="d-muted">Unassigned</span>
+                      )}
+                    </td>
+
+                    <td className="p-4">
+                      <PriorityBadge priority={task.priority} />
+                    </td>
+
+                    <td
+                      className={`p-4 ${
+                        isOverdue(task)
+                          ? "font-semibold text-[#fca5a5]"
+                          : ""
+                      }`}
+                    >
+                      {task.dueDate || "-"}
+                    </td>
+
+                    <td className="p-4">
+                      <span
+                        className={`inline-flex rounded-full px-3 py-1 text-xs ${
+                          task.status === "pending_approval"
+                            ? "bg-amber-500/10 text-amber-300"
+                            : task.status === "revision_requested"
+                              ? "bg-orange-500/10 text-orange-300"
+                              : task.status === "done"
+                                ? "bg-green-500/10 text-green-300"
+                                : "bg-white/10 text-[#f3b7d3]"
+                        }`}
                       >
-                        {Object.entries(STATUS_LABEL).map(([k, v]) => (
-                          <option key={k} value={k}>{v}</option>
-                        ))}
-                      </select>
+                        {STATUS_LABEL[task.status] ||
+                          COLS.find((column) => column.key === task.status)?.label ||
+                          task.status}
+                      </span>
                     </td>
                   </tr>
                 );
@@ -228,7 +1183,13 @@ export default function TaskBoard() {
         </div>
       )}
 
-      {creating && <CreateTaskModal onClose={() => setCreating(false)} />}
+      {/* CREATE TASK MODAL */}
+
+      {creating && (
+        <CreateTaskModal
+          onClose={() => setCreating(false)}
+        />
+      )}
     </div>
   );
 }

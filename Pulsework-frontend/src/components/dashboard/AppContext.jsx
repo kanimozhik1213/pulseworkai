@@ -1722,7 +1722,28 @@ export function AppProvider({ children }) {
 
   /* ---------- update task status ---------- */
 
+  
+  /* ---------- update task status ---------- */
+
   const moveTask = async (taskId, status) => {
+    const task = allTasks.find(
+      (item) => String(item.id) === String(taskId)
+    );
+
+    if (!task) {
+      return {
+        success: false,
+        message: "Task not found.",
+      };
+    }
+
+    if (!canTouch(task)) {
+      return {
+        success: false,
+        message: "You cannot update this task.",
+      };
+    }
+
     if (!STATUS_LABEL[status]) {
       return {
         success: false,
@@ -1730,25 +1751,84 @@ export function AppProvider({ children }) {
       };
     }
 
-    const task = allTasks.find(
-      (item) => String(item.id) === String(taskId)
-    );
-
-    if (!task || !canTouch(task)) {
-      return {
-        success: false,
-        message: "You cannot update this task.",
-      };
-    }
-
     if (task.status === status) {
-      return {
-        success: true,
-      };
+      return { success: true };
     }
 
     const previousStatus = task.status;
 
+    // EMPLOYEE: completing work means submitting it for manager approval.
+    if (role === "employee" && status === "done") {
+      if (
+        !["inprogress", "revision_requested"].includes(task.status)
+      ) {
+        return {
+          success: false,
+          message: "Start the task before submitting it.",
+        };
+      }
+
+      try {
+        const response = await api.post(
+          `/tasks/${taskId}/submit`
+        );
+
+        const updatedTask = formatTask(
+          response.data.task || response.data
+        );
+
+        setAllTasks((previous) =>
+          previous.map((item) =>
+            String(item.id) === String(taskId)
+              ? updatedTask
+              : item
+          )
+        );
+
+        log(
+          `Submitted "${task.title}" for manager approval`,
+          rawMe?.id
+        );
+
+        return {
+          success: true,
+          message: "Task submitted for manager approval.",
+          task: updatedTask,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          message: apiMessage(
+            error,
+            "Unable to submit task for approval."
+          ),
+        };
+      }
+    }
+
+    // Employees can only move To-Do tasks to In Progress.
+    if (
+      role === "employee" &&
+      status !== "inprogress"
+    ) {
+      return {
+        success: false,
+        message:
+          "Employees can submit completed work for manager approval.",
+      };
+    }
+
+    if (
+      role === "employee" &&
+      task.status !== "todo"
+    ) {
+      return {
+        success: false,
+        message: "Only To-Do tasks can be started.",
+      };
+    }
+
+    // Optimistic update.
     setAllTasks((previous) =>
       previous.map((item) =>
         String(item.id) === String(taskId)
@@ -1760,8 +1840,14 @@ export function AppProvider({ children }) {
     try {
       const response =
         role === "employee"
-          ? await api.patch(`/tasks/${taskId}/status`, { status })
-          : await api.put(`/tasks/${taskId}`, { status });
+          ? await api.patch(
+              `/tasks/${taskId}/status`,
+              { status }
+            )
+          : await api.put(
+              `/tasks/${taskId}`,
+              { status }
+            );
 
       const updatedTask = formatTask(
         response.data.task || response.data
@@ -1769,7 +1855,9 @@ export function AppProvider({ children }) {
 
       setAllTasks((previous) =>
         previous.map((item) =>
-          String(item.id) === String(taskId) ? updatedTask : item
+          String(item.id) === String(taskId)
+            ? updatedTask
+            : item
         )
       );
 
@@ -1778,19 +1866,18 @@ export function AppProvider({ children }) {
         nameOf(getAssigneeId(task));
 
       log(
-        status === "done"
-          ? `${who} completed "${task.title}"`
-          : `${who} moved "${task.title}" to ${STATUS_LABEL[status]}`,
+        `${who} moved "${task.title}" to ${STATUS_LABEL[status]}`,
         rawMe?.id || getAssigneeId(task)
       );
 
       return {
         success: true,
+        task: updatedTask,
       };
     } catch (error) {
       setAllTasks((previous) =>
         previous.map((item) =>
-          String(item.id) === String(taskId) && item.status === status
+          String(item.id) === String(taskId)
             ? { ...item, status: previousStatus }
             : item
         )
