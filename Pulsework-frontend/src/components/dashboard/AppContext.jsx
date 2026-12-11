@@ -1,3 +1,4 @@
+
 /* eslint-disable react-refresh/only-export-components */
 
 import {
@@ -194,7 +195,8 @@ export function AppProvider({ children }) {
     read(localStorage, ACT_KEY, [])
   );
 
-  // Restore the existing tab session on refresh.
+  /* ---------- restore tab session ---------- */
+
   const [session, setSession] = useState(() => {
     const savedToken = sessionStorage.getItem(TOKEN_KEY);
     const savedSession = read(sessionStorage, SESSION_KEY, null);
@@ -716,22 +718,32 @@ export function AppProvider({ children }) {
     }
   };
 
-  /* ---------- load data after authentication ---------- */
+  /* ---------- load data once after authentication ---------- */
 
   useEffect(() => {
     if (authLoading || !session.meId || !session.role) {
       return;
     }
 
-    const timer = setTimeout(() => {
-      loadEmployees();
-      loadTasks();
-      loadTaskGroups();
-      loadGroupProjects();
-      loadProjectEmployees();
-    }, 0);
+    let cancelled = false;
 
-    return () => clearTimeout(timer);
+    const loadInitialData = async () => {
+      await Promise.all([
+        loadEmployees(),
+        loadTasks(),
+        loadTaskGroups(),
+        loadGroupProjects(),
+        loadProjectEmployees(),
+      ]);
+    };
+
+    if (!cancelled) {
+      loadInitialData();
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     authLoading,
     session.role,
@@ -740,39 +752,6 @@ export function AppProvider({ children }) {
     loadTasks,
     loadTaskGroups,
     loadGroupProjects,
-    loadProjectEmployees,
-  ]);
-
-  /* ---------- automatically refresh shared data ---------- */
-
-  useEffect(() => {
-    if (authLoading || !session.meId || !session.role) {
-      return;
-    }
-
-    const refreshSharedData = async () => {
-      await loadTasks();
-
-      if (session.role === "manager") {
-        await Promise.all([
-          loadEmployees(),
-          loadProjectEmployees(),
-        ]);
-      }
-    };
-
-    const intervalId = window.setInterval(
-      refreshSharedData,
-      5000
-    );
-
-    return () => window.clearInterval(intervalId);
-  }, [
-    authLoading,
-    session.meId,
-    session.role,
-    loadTasks,
-    loadEmployees,
     loadProjectEmployees,
   ]);
 

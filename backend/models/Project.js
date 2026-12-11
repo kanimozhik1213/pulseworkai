@@ -108,6 +108,13 @@ const projectSchema = new mongoose.Schema(
       default: "individual",
     },
 
+    // Link this project to its TaskGroup
+    taskGroupId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "TaskGroup",
+      default: null,
+    },
+
     status: {
       type: String,
       enum: ["planning", "inprogress", "review", "completed"],
@@ -164,6 +171,7 @@ const projectSchema = new mongoose.Schema(
 projectSchema.index({ members: 1 });
 projectSchema.index({ createdBy: 1 });
 projectSchema.index({ type: 1, status: 1 });
+projectSchema.index({ taskGroupId: 1 });
 
 // ==========================================
 // EXPORT MODEL
