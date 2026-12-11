@@ -1,4 +1,3 @@
-
 import { useEffect, useState, useCallback } from "react";
 
 import {
@@ -70,6 +69,12 @@ function getTaskId(task) {
 ===================================================== */
 
 function EmployeeApprovals() {
+  // IMPORTANT: Refresh the shared AppContext employee lists.
+  const {
+    reloadEmployees: reloadAppEmployees,
+    reloadProjectEmployees,
+  } = useApp();
+
   const [pendingRequests, setPendingRequests] = useState([]);
   const [approvedEmployees, setApprovedEmployees] = useState([]);
   const [drafts, setDrafts] = useState({});
@@ -206,7 +211,15 @@ function EmployeeApprovals() {
         },
       }));
 
-      await loadEmployees();
+      // Refresh all employee lists after approval.
+      // 1. Local registration and approved employee lists.
+      // 2. Shared AppContext employees used by Quick Create.
+      // 3. Project employees used by project member selection.
+      await Promise.all([
+        loadEmployees(),
+        reloadAppEmployees(),
+        reloadProjectEmployees(),
+      ]);
     } catch (err) {
       setError(getApiError(err));
     } finally {
@@ -607,7 +620,6 @@ function TaskCard({ task, onTaskAction }) {
   const isPending = task.status === "pending_approval";
   const isRevision = task.status === "revision_requested";
 
-  // Manager approves submitted work.
   const handleApprove = async () => {
     try {
       setBusy(true);
@@ -623,14 +635,12 @@ function TaskCard({ task, onTaskAction }) {
     }
   };
 
-  // Open the inline correction form.
   const handleOpenRevisionForm = () => {
     setActionError("");
     setCorrectionMessage("");
     setShowRevisionForm(true);
   };
 
-  // Send correction instructions to the backend.
   const handleRequestChanges = async () => {
     const message = correctionMessage.trim();
 
@@ -660,7 +670,6 @@ function TaskCard({ task, onTaskAction }) {
     }
   };
 
-  // Employee submits or resubmits completed work.
   const handleSubmit = async () => {
     try {
       setBusy(true);
@@ -743,13 +752,10 @@ function TaskCard({ task, onTaskAction }) {
         </ul>
       )}
 
-      {/* CORRECTION MESSAGE FOR EMPLOYEE */}
-
       {isRevision && (
         <div className="mt-3 rounded-xl border border-orange-400/30 bg-orange-500/10 p-3">
           <div className="flex items-center gap-2 text-orange-300">
             <MessageSquareWarning size={16} />
-
             <span className="text-xs font-semibold">
               Changes Requested
             </span>
@@ -762,13 +768,10 @@ function TaskCard({ task, onTaskAction }) {
         </div>
       )}
 
-      {/* PENDING MESSAGE */}
-
       {isPending && (
         <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3">
           <div className="flex items-center gap-2 text-amber-300">
             <Clock size={16} />
-
             <span className="text-xs font-semibold">
               Waiting for manager approval
             </span>
@@ -789,9 +792,7 @@ function TaskCard({ task, onTaskAction }) {
           }`}
         >
           <CalendarDays size={13} />
-
           {task.dueDate || "No date"}
-
           {overdue && " (overdue)"}
         </span>
 
@@ -810,8 +811,6 @@ function TaskCard({ task, onTaskAction }) {
         </span>
       </div>
 
-      {/* MANAGER APPROVAL BUTTONS */}
-
       {role === "manager" && isPending && (
         <div className="mt-4 space-y-2 border-t border-[rgba(243,183,211,.12)] pt-3">
           <button
@@ -821,7 +820,6 @@ function TaskCard({ task, onTaskAction }) {
             disabled={busy || showRevisionForm}
           >
             <CheckCircle2 size={16} />
-
             {busy ? "Processing..." : "Approve Task"}
           </button>
 
@@ -840,7 +838,6 @@ function TaskCard({ task, onTaskAction }) {
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-orange-300">
                   <MessageSquareWarning size={17} />
-
                   <span className="text-sm font-semibold">
                     Request Changes
                   </span>
@@ -905,7 +902,6 @@ function TaskCard({ task, onTaskAction }) {
                   className="flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Send size={15} />
-
                   {busy ? "Sending..." : "Send Request"}
                 </button>
               </div>
@@ -913,8 +909,6 @@ function TaskCard({ task, onTaskAction }) {
           )}
         </div>
       )}
-
-      {/* EMPLOYEE SUBMIT / RESUBMIT */}
 
       {role === "employee" &&
         editable &&
@@ -926,7 +920,6 @@ function TaskCard({ task, onTaskAction }) {
             disabled={busy}
           >
             <Send size={16} />
-
             {busy
               ? "Submitting..."
               : isRevision
@@ -934,8 +927,6 @@ function TaskCard({ task, onTaskAction }) {
                 : "Submit for Approval"}
           </button>
         )}
-
-      {/* TASK MOVEMENT */}
 
       {editable &&
         !isPending &&
@@ -976,7 +967,6 @@ function TaskCard({ task, onTaskAction }) {
                     {task.status === "todo"
                       ? "Move to In Progress"
                       : "Move to Done"}
-
                     <ChevronRight size={14} />
                   </button>
                 </div>
@@ -995,8 +985,6 @@ function TaskCard({ task, onTaskAction }) {
             )}
           </div>
         )}
-
-      {/* DELETE FOR MANAGER ON OTHER STATUSES */}
 
       {role === "manager" && task.status === "done" && (
         <div className="mt-3 flex justify-end border-t border-[rgba(243,183,211,.12)] pt-3">
@@ -1044,7 +1032,6 @@ export default function TaskBoard() {
   const handleTaskAction = (message) => {
     setNotice(message);
 
-    // Reload from backend so the updated task status is reflected.
     window.setTimeout(() => {
       window.location.reload();
     }, 700);
@@ -1074,11 +1061,7 @@ export default function TaskBoard() {
   return (
     <div className="space-y-5">
 
-      {/* MANAGER EMPLOYEE REGISTRATION APPROVALS */}
-
       {role === "manager" && <EmployeeApprovals />}
-
-      {/* TASK BOARD HEADER */}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="d-muted text-sm">
@@ -1141,8 +1124,6 @@ export default function TaskBoard() {
         </div>
       )}
 
-      {/* EMPTY TASK MESSAGE */}
-
       {visibleTasks.length === 0 && (
         <div className="d-panel p-10 text-center">
           <p className="serif text-2xl font-semibold">
@@ -1156,8 +1137,6 @@ export default function TaskBoard() {
           </p>
         </div>
       )}
-
-      {/* KANBAN VIEW */}
 
       {visibleTasks.length > 0 && mode === "kanban" && (
         <div className="grid gap-4 xl:grid-cols-3">
@@ -1211,8 +1190,6 @@ export default function TaskBoard() {
           })}
         </div>
       )}
-
-      {/* LIST VIEW */}
 
       {visibleTasks.length > 0 && mode === "list" && (
         <div className="d-panel overflow-x-auto">
@@ -1288,8 +1265,6 @@ export default function TaskBoard() {
           </table>
         </div>
       )}
-
-      {/* CREATE TASK MODAL */}
 
       {creating && (
         <CreateTaskModal
