@@ -187,8 +187,11 @@ function getErrorMessage(err) {
 
 function RegisterForm({ onLogin }) {
   const [name, setName] = useState("");
+  const [employeeId, setEmployeeId] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("");
+  const [skills, setSkills] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
@@ -200,11 +203,28 @@ function RegisterForm({ onLogin }) {
     setSuccess("");
 
     const normalizedName = name.trim();
+    const normalizedEmployeeId = employeeId.trim();
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedRole = role.trim();
+    const normalizedSkills = skills
+      .split(",")
+      .map((skill) => skill.trim())
+      .filter(Boolean);
 
     if (!normalizedName) {
       setError("Please enter your full name.");
+      return;
+    }
+
+    if (!/^[A-Za-z0-9_-]{3,20}$/.test(normalizedEmployeeId)) {
+      setError(
+        "Employee ID must be 3 to 20 letters, numbers, - or _."
+      );
+      return;
+    }
+
+    if (normalizedEmployeeId.toLowerCase().startsWith("manager")) {
+      setError("This Employee ID is not available.");
       return;
     }
 
@@ -225,23 +245,42 @@ function RegisterForm({ onLogin }) {
       return;
     }
 
+    if (
+      password.length < 6 ||
+      !/[A-Z]/.test(password) ||
+      !/[a-z]/.test(password) ||
+      !/[0-9]/.test(password) ||
+      !/[^A-Za-z0-9\s]/.test(password)
+    ) {
+      setError(
+        "Password must be at least 6 characters and include uppercase, lowercase, number, and special character."
+      );
+      return;
+    }
+
     try {
       setLoading(true);
 
       const response = await api.post("/employees/register", {
         name: normalizedName,
+        employeeId: normalizedEmployeeId,
         email: normalizedEmail,
         role: normalizedRole,
+        skills: normalizedSkills,
+        password,
       });
 
       setSuccess(
         response.data?.message ||
-          "Your registration request has been sent to the manager. Please wait for approval."
+          "Registration submitted! Please wait for manager approval before logging in."
       );
 
       setName("");
+      setEmployeeId("");
       setEmail("");
       setRole("");
+      setSkills("");
+      setPassword("");
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -264,13 +303,12 @@ function RegisterForm({ onLogin }) {
           <p className="fl-eyebrow">PULSEWORKS-AI</p>
 
           <h2 className="serif mt-2 text-center">
-            Request{" "}
-            <span className="script">Access</span>
+            Employee{" "}
+            <span className="script">Registration</span>
           </h2>
 
           <p className="muted mt-3 text-center text-sm">
-            Enter your details to request an employee account.
-            The manager will review your request and create your login credentials.
+            Create your employee account. Your registration will stay pending until approved by the manager.
           </p>
 
           <form onSubmit={handleSubmit}>
@@ -288,6 +326,25 @@ function RegisterForm({ onLogin }) {
                 placeholder="Enter your full name"
                 className="fl-field"
                 autoComplete="name"
+                required
+                disabled={loading}
+              />
+            </div>
+
+            <div>
+              <label className="fl-label" htmlFor="registration-employee-id">
+                Employee ID
+              </label>
+
+              <input
+                id="registration-employee-id"
+                name="employeeId"
+                type="text"
+                value={employeeId}
+                onChange={(event) => setEmployeeId(event.target.value)}
+                placeholder="Example: emp007"
+                className="fl-field"
+                autoComplete="username"
                 required
                 disabled={loading}
               />
@@ -325,6 +382,42 @@ function RegisterForm({ onLogin }) {
                 onChange={(event) => setRole(event.target.value)}
                 placeholder="e.g. Networking"
                 className="fl-field"
+                required
+                disabled={loading}
+              />
+            </div>
+
+            <div>
+              <label className="fl-label" htmlFor="registration-skills">
+                Skills (comma separated)
+              </label>
+
+              <input
+                id="registration-skills"
+                name="skills"
+                type="text"
+                value={skills}
+                onChange={(event) => setSkills(event.target.value)}
+                placeholder="e.g. React, Node.js, Security"
+                className="fl-field"
+                disabled={loading}
+              />
+            </div>
+
+            <div>
+              <label className="fl-label" htmlFor="registration-password">
+                Password
+              </label>
+
+              <input
+                id="registration-password"
+                name="password"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Min 6 chars (A-Z, a-z, 0-9, symbol)"
+                className="fl-field"
+                autoComplete="new-password"
                 required
                 disabled={loading}
               />

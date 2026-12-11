@@ -112,6 +112,7 @@ const findEmployee = (id) =>
   Employee.findOne({
     _id: id,
     accountRole: "employee",
+    approvalStatus: { $nin: ["pending", "rejected"] },
   })
     .select(PERSON_FIELDS)
     .lean();
@@ -134,6 +135,7 @@ const loadGroupMembers = async (groupId) => {
   return Employee.find({
     _id: { $in: group.members },
     accountRole: "employee",
+    approvalStatus: { $nin: ["pending", "rejected"] },
   })
     .select(PERSON_FIELDS)
     .lean();
@@ -478,6 +480,9 @@ exports.updateTask = async (req, res, next) => {
       ? String(task.assignedGroup)
       : null;
 
+    const oldDueDate = task.dueDate || "";
+    const oldStatus = task.status;
+
     let newAssignee = null;
     let newGroup = null;
 
@@ -672,6 +677,38 @@ exports.updateTask = async (req, res, next) => {
             title: "Task assignment changed",
             message: `The assignment for "${task.title}" has changed.`,
             type: "task_updated",
+            relatedTask: task._id,
+          });
+        }
+      }
+
+      const dueDateChanged =
+        Object.prototype.hasOwnProperty.call(req.body, "dueDate") &&
+        (task.dueDate || "") !== oldDueDate;
+
+      const statusChanged =
+        Object.prototype.hasOwnProperty.call(req.body, "status") &&
+        task.status !== oldStatus;
+
+      if (dueDateChanged || statusChanged) {
+        const updateMsg = dueDateChanged && statusChanged
+          ? `Manager updated "${task.title}" status to ${STATUS_LABEL[task.status] || task.status} and due date to ${task.dueDate || "none"}.`
+          : dueDateChanged
+            ? `Due date for "${task.title}" was updated to ${task.dueDate || "none"}.`
+            : `Manager moved "${task.title}" to ${STATUS_LABEL[task.status] || task.status}.`;
+
+        if (newAssigneeId && newAssigneeId === oldAssigneeId && finalAssignee) {
+          await sendNotification(io, finalAssignee, {
+            title: dueDateChanged ? "Task due date updated" : "Task status updated",
+            message: updateMsg,
+            type: statusChanged ? "task_status" : "task_updated",
+            relatedTask: task._id,
+          });
+        } else if (newGroupId && newGroupId === oldGroupId) {
+          await notifyGroupMembers(io, newGroupId, {
+            title: dueDateChanged ? "Team task due date updated" : "Team task status updated",
+            message: updateMsg,
+            type: statusChanged ? "task_status" : "task_updated",
             relatedTask: task._id,
           });
         }

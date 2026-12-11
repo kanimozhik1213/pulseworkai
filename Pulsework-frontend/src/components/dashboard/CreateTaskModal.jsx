@@ -6,25 +6,29 @@ import { aiAssign, generateSubtasks, activeCount, futureDate, uid } from "./data
 
 export default function CreateTaskModal({ onClose }) {
   const { employees, tasks, addTask } = useApp();
+  const assignableEmployees = employees.filter(
+    (e) => e.accountRole !== "manager"
+  );
   const [form, setForm] = useState({
     title: "", description: "", priority: "Medium", dueDate: futureDate(3), tags: "", assignedTo: "",
   });
   const [subtasks, setSubtasks] = useState([]);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [aiBusy, setAiBusy] = useState("");
   const [aiMsg, setAiMsg] = useState("");
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const tagList = form.tags.split(",").map((t) => t.trim()).filter(Boolean);
   const selActive = form.assignedTo ? activeCount(tasks, form.assignedTo) : 0;
-  const selName = employees.find((e) => e.id === form.assignedTo)?.name;
+  const selName = assignableEmployees.find((e) => e.id === form.assignedTo)?.name;
 
   const runAi = (kind) => {
     if (form.title.trim().length < 3) {
       setAiMsg("Type a task title first so AI can read the keywords.");
       return;
     }
-    if (kind === "assign" && employees.length === 0) {
+    if (kind === "assign" && assignableEmployees.length === 0) {
       setAiMsg("Add an employee first, then AI can assign tasks.");
       return;
     }
@@ -32,7 +36,7 @@ export default function CreateTaskModal({ onClose }) {
     setAiMsg("");
     setTimeout(() => {
       if (kind === "assign") {
-        const r = aiAssign({ title: form.title, tags: tagList }, employees, tasks);
+        const r = aiAssign({ title: form.title, tags: tagList }, assignableEmployees, tasks);
         if (r) {
           setForm((f) => ({ ...f, assignedTo: r.employee.id }));
           setAiMsg(r.message);
@@ -46,22 +50,29 @@ export default function CreateTaskModal({ onClose }) {
     }, 800);
   };
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    const result = addTask({
-      title: form.title,
-      description: form.description.trim(),
-      priority: form.priority,
-      dueDate: form.dueDate,
-      tags: tagList,
-      assignedTo: form.assignedTo,
-      subtasks,
-    });
-    if (!result.success) {
-      setError(result.message);
-      return;
+    if (saving) return;
+    setError("");
+    setSaving(true);
+    try {
+      const result = await addTask({
+        title: form.title,
+        description: form.description.trim(),
+        priority: form.priority,
+        dueDate: form.dueDate,
+        tags: tagList,
+        assignedTo: form.assignedTo,
+        subtasks,
+      });
+      if (!result?.success) {
+        setError(result?.message || "Unable to create task.");
+        return;
+      }
+      onClose();
+    } finally {
+      setSaving(false);
     }
-    onClose();
   };
 
   return (
@@ -100,7 +111,7 @@ export default function CreateTaskModal({ onClose }) {
           <div className="flex flex-wrap gap-2">
             <select className="d-field min-w-0 flex-1" value={form.assignedTo} onChange={set("assignedTo")}>
               <option value="">Select employee</option>
-              {employees.map((e) => (
+              {assignableEmployees.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.name} ({activeCount(tasks, e.id)} active)
                 </option>
@@ -154,8 +165,10 @@ export default function CreateTaskModal({ onClose }) {
         {error && <p className="ml-2 text-sm text-[#ff9bb8]">{error}</p>}
 
         <div className="flex justify-end gap-3 pt-2">
-          <button type="button" className="d-btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="d-btn">Create Task</button>
+          <button type="button" className="d-btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="d-btn" disabled={saving}>
+            {saving ? "Creating..." : "Create Task"}
+          </button>
         </div>
       </form>
     </Modal>

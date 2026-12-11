@@ -3,7 +3,7 @@ const mongoose = require("mongoose");
 const Project = require("../models/Project");
 const ProjectReport = require("../models/ProjectReport");
 const cloudinary = require("../config/cloudinaryConfig");
-const { model } = require("../config/aiConfig");
+const { getAI, model } = require("../config/aiConfig");
 
 const pdfParse = require("pdf-parse");
 const mammoth = require("mammoth");
@@ -16,7 +16,7 @@ const {
 } = require("../services/projectReportRagService");
 
 const isManager = (user) =>
-  user?.accountRole === "manager";
+  String(user?.accountRole || "").toLowerCase() === "manager";
 
 const sameId = (a, b) =>
   String(a || "") === String(b || "");
@@ -207,6 +207,10 @@ exports.uploadProjectReport = async (req, res, next) => {
       text: extractedText,
     });
 
+    createdReport.pineconeIndexed = true;
+    createdReport.chunksStored = indexingResult.chunksStored;
+    await createdReport.save();
+
     return res.status(201).json({
       success: true,
       message:
@@ -217,6 +221,8 @@ exports.uploadProjectReport = async (req, res, next) => {
         url: createdReport.url,
         size: createdReport.size,
         mimetype: createdReport.mimetype,
+        pineconeIndexed: true,
+        chunksStored: indexingResult.chunksStored,
         createdAt: createdReport.createdAt,
       },
       indexing: {
@@ -359,12 +365,50 @@ exports.askProjectReportAI = async (req, res, next) => {
       });
     }
 
+    if (!process.env.PINECONE_API_KEY) {
+      return res.status(500).json({
+        success: false,
+        message:
+          "PINECONE_API_KEY is missing in backend environment.",
+      });
+    }
+
     // 1. Search Pinecone for relevant report chunks
-    const retrievedChunks = await searchReportInPinecone({
+    let retrievedChunks = await searchReportInPinecone({
       projectId,
       reportId,
       question: question.trim(),
     });
+
+    // If no vectors were found (unindexed report or freshly cleared index), index into Pinecone now.
+    if (!retrievedChunks.length && report.extractedText?.trim()) {
+      const indexingResult = await storeReportInPinecone({
+        projectId,
+        reportId: report._id,
+        reportName: report.originalName,
+        text: report.extractedText,
+      });
+
+      report.pineconeIndexed = true;
+      report.chunksStored = indexingResult.chunksStored;
+      await report.save();
+
+      retrievedChunks = await searchReportInPinecone({
+        projectId,
+        reportId,
+        question: question.trim(),
+      });
+
+      // Handle Pinecone serverless eventual consistency right after upsert.
+      if (!retrievedChunks.length) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        retrievedChunks = await searchReportInPinecone({
+          projectId,
+          reportId,
+          question: question.trim(),
+        });
+      }
+    }
 
     if (!retrievedChunks.length) {
       return res.status(200).json({
@@ -411,48 +455,18 @@ ${question.trim()}
 `;
 
     // 3. Generate answer using your existing Gemini model
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
-      )}:generateContent?key=${encodeURIComponent(
-        process.env.GEMINI_API_KEY
-      )}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [{ text: prompt }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 1200,
-          },
-        }),
-      }
-    );
+    const ai = await getAI();
 
-    const result = await response.json();
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        temperature: 0.2,
+        maxOutputTokens: 2048,
+      },
+    });
 
-    if (!response.ok) {
-      console.error("Gemini API error:", result);
-
-      return res.status(502).json({
-        success: false,
-        message:
-          result?.error?.message ||
-          "AI service could not answer right now.",
-      });
-    }
-
-    const answer = result?.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text || "")
-      .join("")
-      .trim();
+    const answer = String(response?.text || "").trim();
 
     if (!answer) {
       return res.status(502).json({
@@ -466,9 +480,14 @@ ${question.trim()}
       success: true,
       answer,
       reportName: report.originalName,
+      sourcesUsed: retrievedChunks.length,
     });
   } catch (error) {
-    next(error);
+    console.error("Project Report AI error:", error.message);
+    return res.status(error.status || 502).json({
+      success: false,
+      message: error.message || "AI service could not answer right now.",
+    });
   }
 };
 

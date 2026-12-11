@@ -21,7 +21,21 @@ let indexPromise = null;
 
 const getPinecone = () => {
   if (!process.env.PINECONE_API_KEY) {
-    throw new Error("PINECONE_API_KEY is missing from upload/.env");
+    throw new Error(
+      "PINECONE_API_KEY is missing from backend environment variables."
+    );
+  }
+
+  if (!INDEX_NAME) {
+    throw new Error(
+      "PINECONE_INDEX_NAME is missing from backend environment variables."
+    );
+  }
+
+  if (!Number.isFinite(DIMENSION) || DIMENSION <= 0) {
+    throw new Error(
+      "PINECONE_INDEX_DIMENSION must be a positive number."
+    );
   }
 
   if (!pineconeClient) {

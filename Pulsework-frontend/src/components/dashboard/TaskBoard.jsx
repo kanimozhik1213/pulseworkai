@@ -16,11 +16,13 @@ import {
   MessageSquareWarning,
   Clock,
   Send,
+  Pencil,
+  FolderKanban,
   X,
 } from "lucide-react";
 
 import { useApp } from "./AppContext";
-import { Avatar, PriorityBadge } from "./ui";
+import { Avatar, Modal, PriorityBadge } from "./ui";
 import CreateTaskModal from "./CreateTaskModal";
 import { isOverdue, STATUS_LABEL } from "./data";
 import api from "../../config/api";
@@ -76,6 +78,7 @@ function EmployeeApprovals() {
   } = useApp();
 
   const [pendingRequests, setPendingRequests] = useState([]);
+  const [pendingEmployees, setPendingEmployees] = useState([]);
   const [approvedEmployees, setApprovedEmployees] = useState([]);
   const [drafts, setDrafts] = useState({});
 
@@ -93,9 +96,10 @@ function EmployeeApprovals() {
       setLoading(true);
       setError("");
 
-      const [requestResponse, approvedResponse] =
+      const [requestResponse, pendingEmpResponse, approvedResponse] =
         await Promise.all([
           api.get("/employees/registration-requests"),
+          api.get("/employees/pending"),
           api.get("/employees"),
         ]);
 
@@ -105,6 +109,7 @@ function EmployeeApprovals() {
         ? requestResponse.data.requests
         : [];
 
+      const pendingAccountList = getEmployeesFromResponse(pendingEmpResponse);
       const approved = getEmployeesFromResponse(approvedResponse);
 
       setPendingRequests(
@@ -112,6 +117,8 @@ function EmployeeApprovals() {
           (request) => request.status === "pending"
         )
       );
+
+      setPendingEmployees(pendingAccountList);
 
       setApprovedEmployees(
         approved.filter(
@@ -256,6 +263,40 @@ function EmployeeApprovals() {
   };
 
   /* =========================================
+     APPROVE / REJECT PENDING EMPLOYEE ACCOUNT
+  ========================================= */
+
+  const handleEmployeeDecision = async (employee, action) => {
+    const id = employee._id || employee.id;
+
+    try {
+      setBusyId(id);
+      setError("");
+      setMessage("");
+
+      const response = await api.patch(`/employees/${id}/${action}`);
+
+      setMessage(
+        response?.data?.message ||
+          `${employee.name} has been ${action === "approve" ? "approved" : "rejected"}.`
+      );
+
+      await Promise.all([
+        loadEmployees(),
+        reloadAppEmployees(),
+        reloadProjectEmployees(),
+      ]);
+    } catch (err) {
+      setError(getApiError(err));
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const totalPendingCount =
+    pendingEmployees.length + pendingRequests.length;
+
+  /* =========================================
      REGISTRATION APPROVAL UI
   ========================================= */
 
@@ -303,7 +344,7 @@ function EmployeeApprovals() {
             </p>
 
             <p className="mt-1 text-3xl font-semibold text-white">
-              {pendingRequests.length}
+              {totalPendingCount}
             </p>
           </div>
 
@@ -352,7 +393,7 @@ function EmployeeApprovals() {
           </h2>
 
           <span className="d-tag">
-            {pendingRequests.length}
+            {totalPendingCount}
           </span>
         </div>
 
@@ -360,7 +401,7 @@ function EmployeeApprovals() {
           <p className="d-muted py-6 text-center">
             Loading registration requests...
           </p>
-        ) : pendingRequests.length === 0 ? (
+        ) : totalPendingCount === 0 ? (
           <div className="rounded-xl border border-dashed border-[rgba(243,183,211,.22)] p-7 text-center">
             <UserCheck
               size={28}
@@ -377,6 +418,78 @@ function EmployeeApprovals() {
           </div>
         ) : (
           <div className="space-y-4">
+            {pendingEmployees.map((employee) => {
+              const id = employee._id || employee.id;
+              const isBusy = busyId === id;
+
+              return (
+                <div key={id} className="d-card">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-semibold">
+                        {employee.name || "Name not provided"}
+                      </h3>
+
+                      <p className="d-muted mt-1 text-sm">
+                        ID: {employee.employeeId || "Not assigned"}
+                        {employee.email ? ` · ${employee.email}` : ""}
+                      </p>
+
+                      <p className="mt-2 text-sm text-[#f3b7d3]">
+                        Role:{" "}
+                        <span className="font-semibold">
+                          {employee.role || "Not specified"}
+                        </span>
+                      </p>
+
+                      {employee.skills?.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {employee.skills.map((skill) => (
+                            <span key={skill} className="d-tag">
+                              {skill}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <p className="d-muted mt-2 text-xs">
+                        Registered:{" "}
+                        {employee.createdAt
+                          ? new Date(employee.createdAt).toLocaleString()
+                          : "Date unavailable"}
+                      </p>
+                    </div>
+
+                    <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-300">
+                      Pending
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[rgba(243,183,211,.12)] pt-3">
+                    <button
+                      type="button"
+                      className="d-btn-ghost"
+                      disabled={isBusy}
+                      onClick={() => handleEmployeeDecision(employee, "reject")}
+                    >
+                      <UserX size={15} />
+                      {isBusy ? "Processing..." : "Reject"}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="d-btn"
+                      disabled={isBusy}
+                      onClick={() => handleEmployeeDecision(employee, "approve")}
+                    >
+                      <UserCheck size={15} />
+                      {isBusy ? "Processing..." : "Approve Employee"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
             {pendingRequests.map((request) => {
               const id = request._id;
 
@@ -553,7 +666,7 @@ function EmployeeApprovals() {
           <div className="grid gap-3 sm:grid-cols-2">
             {approvedEmployees.map((employee) => (
               <div
-                key={employee._id}
+                key={employee._id || employee.id}
                 className="d-card flex items-center gap-3"
               >
                 <Avatar
@@ -568,7 +681,7 @@ function EmployeeApprovals() {
                   </h3>
 
                   <p className="d-muted truncate text-xs">
-                    {employee.email}
+                    {employee.email || "No email"}
                   </p>
 
                   <p className="mt-1 text-xs text-[#f3b7d3]">
@@ -593,7 +706,7 @@ function EmployeeApprovals() {
    TASK CARD
 ===================================================== */
 
-function TaskCard({ task, onTaskAction }) {
+function TaskCard({ task, onTaskAction, onEditTask }) {
   const {
     employees,
     moveTask,
@@ -974,20 +1087,38 @@ function TaskCard({ task, onTaskAction }) {
             )}
 
             {role === "manager" && (
-              <button
-                type="button"
-                className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
-                onClick={() => deleteTask(taskId)}
-                title="Delete task"
-              >
-                <Trash2 size={15} />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-white"
+                  onClick={() => onEditTask?.(task)}
+                  title="Edit or reassign task"
+                >
+                  <Pencil size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
+                  onClick={() => deleteTask(taskId)}
+                  title="Delete task"
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
             )}
           </div>
         )}
 
       {role === "manager" && task.status === "done" && (
-        <div className="mt-3 flex justify-end border-t border-[rgba(243,183,211,.12)] pt-3">
+        <div className="mt-3 flex justify-end gap-1 border-t border-[rgba(243,183,211,.12)] pt-3">
+          <button
+            type="button"
+            className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-white"
+            onClick={() => onEditTask?.(task)}
+            title="Edit or reassign task"
+          >
+            <Pencil size={15} />
+          </button>
           <button
             type="button"
             className="rounded-full p-1.5 text-[#c9a5b6] hover:bg-white/10 hover:text-[#fca5a5]"
@@ -1012,29 +1143,267 @@ function TaskCard({ task, onTaskAction }) {
 }
 
 /* =====================================================
+   EDIT / REASSIGN TASK MODAL (MANAGER)
+===================================================== */
+
+function EditTaskModal({ task, employees, onClose, onSave }) {
+  const assignableEmployees = employees.filter(
+    (e) => e.accountRole !== "manager"
+  );
+
+  const [form, setForm] = useState({
+    title: task.title || "",
+    description: task.description || "",
+    priority: task.priority || "Medium",
+    dueDate: task.dueDate || "",
+    assignedTo: task.assignedTo || "",
+    status: task.status || "todo",
+  });
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    if (form.title.trim().length < 3) {
+      setError("Task title must contain at least 3 characters.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+
+    const result = await onSave(getTaskId(task), {
+      title: form.title.trim(),
+      description: form.description.trim(),
+      priority: form.priority,
+      dueDate: form.dueDate,
+      assignedTo: form.assignedTo || null,
+      status: form.status,
+    });
+
+    setBusy(false);
+
+    if (!result?.success) {
+      setError(result?.message || "Unable to update task.");
+      return;
+    }
+
+    onClose();
+  };
+
+  return (
+    <Modal title="Edit / Reassign Task" onClose={onClose} wide>
+      <form onSubmit={submit} className="space-y-4">
+        <div>
+          <label className="d-label">Task Title</label>
+          <input
+            className="d-field"
+            value={form.title}
+            onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
+            required
+          />
+        </div>
+
+        <div>
+          <label className="d-label">Description</label>
+          <textarea
+            className="d-field min-h-[80px]"
+            value={form.description}
+            onChange={(e) =>
+              setForm((p) => ({ ...p, description: e.target.value }))
+            }
+          />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label className="d-label">Priority</label>
+            <select
+              className="d-field"
+              value={form.priority}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, priority: e.target.value }))
+              }
+            >
+              <option>Low</option>
+              <option>Medium</option>
+              <option>High</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="d-label">Status</label>
+            <select
+              className="d-field"
+              value={form.status}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, status: e.target.value }))
+              }
+            >
+              {COLS.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="d-label">Due Date</label>
+            <input
+              type="date"
+              className="d-field"
+              value={form.dueDate}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, dueDate: e.target.value }))
+              }
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="d-label">Assign To</label>
+          <select
+            className="d-field"
+            value={form.assignedTo}
+            onChange={(e) =>
+              setForm((p) => ({ ...p, assignedTo: e.target.value }))
+            }
+          >
+            <option value="">Open Task (Unassigned)</option>
+            {assignableEmployees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} ({e.employeeId})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {error && <p className="ml-2 text-sm text-[#ff9bb8]">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-2">
+          <button
+            type="button"
+            className="d-btn-ghost"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button type="submit" className="d-btn" disabled={busy}>
+            {busy ? "Saving..." : "Save Changes"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/* =====================================================
    MAIN TASK BOARD
 ===================================================== */
 
-export default function TaskBoard() {
+const TEAM_STATUS_OPTIONS = [
+  { value: "todo", label: "To Do" },
+  { value: "inprogress", label: "In Progress" },
+  { value: "review", label: "In Review" },
+  { value: "done", label: "Completed" },
+];
+
+export default function TaskBoard({ selectedStatus = "all", onShowAll }) {
   const {
     role,
+    me,
     employees,
     visibleTasks,
+    groupProjects = [],
     moveTask,
+    updateTask,
+    updateTeamTaskStatus,
+    reloadTasks,
     canEdit,
   } = useApp();
 
   const [mode, setMode] = useState("kanban");
   const [creating, setCreating] = useState(false);
+  const [editingTask, setEditingTask] = useState(null);
   const [over, setOver] = useState(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(null);
+  const [statusFilter, setStatusFilter] = useState(selectedStatus || "all");
+  const [prevSelectedStatus, setPrevSelectedStatus] = useState(selectedStatus);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [busyTeamTaskId, setBusyTeamTaskId] = useState("");
 
-  const handleTaskAction = (message) => {
-    setNotice(message);
+  if (selectedStatus !== prevSelectedStatus) {
+    setPrevSelectedStatus(selectedStatus);
+    setStatusFilter(selectedStatus || "all");
+  }
 
+  const handleTaskAction = async (message) => {
+    setNotice({ type: "ok", text: message });
+    await reloadTasks();
     window.setTimeout(() => {
-      window.location.reload();
-    }, 700);
+      setNotice(null);
+    }, 4000);
+  };
+
+  const filteredTasks = visibleTasks.filter((task) => {
+    if (statusFilter === "overdue" && !isOverdue(task)) return false;
+    if (
+      statusFilter !== "all" &&
+      statusFilter !== "overdue" &&
+      task.status !== statusFilter
+    ) {
+      return false;
+    }
+
+    if (searchTerm.trim()) {
+      const q = searchTerm.trim().toLowerCase();
+      const ownerName =
+        employees.find((e) => e.id === task.assignedTo)?.name || "";
+      const hay = `${task.title} ${task.description || ""} ${ownerName}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+
+    return true;
+  });
+
+  const myId = String(me?.id || me?._id || "");
+  const relevantTeamTasks = groupProjects.flatMap((project) =>
+    (project.teamTasks || [])
+      .filter((task) => {
+        if (role === "manager") return true;
+        const assignees = Array.isArray(task.assignedTo)
+          ? task.assignedTo
+          : task.assignedTo
+            ? [task.assignedTo]
+            : [];
+        return assignees.some(
+          (person) => String(person?._id || person?.id || person) === myId
+        );
+      })
+      .map((task) => ({
+        ...task,
+        projectId: project.id || project._id,
+        projectName: project.name,
+      }))
+  );
+
+  const handleTeamTaskStatus = async (projectId, taskId, nextStatus) => {
+    setBusyTeamTaskId(String(taskId));
+    const result = await updateTeamTaskStatus(projectId, taskId, nextStatus);
+    setBusyTeamTaskId("");
+    setNotice({
+      type: result?.success === false ? "err" : "ok",
+      text:
+        result?.message ||
+        (result?.success === false
+          ? "Unable to update team task status."
+          : "Team task status updated."),
+    });
+    window.setTimeout(() => setNotice(null), 4000);
   };
 
   const handleDrop = (event, status) => {
@@ -1112,36 +1481,86 @@ export default function TaskBoard() {
         </div>
       </div>
 
+      {/* FILTER BAR */}
+      <div className="d-panel flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { key: "all", label: `All (${visibleTasks.length})` },
+            ...COLS.map((c) => ({
+              key: c.key,
+              label: `${c.label} (${visibleTasks.filter((t) => t.status === c.key).length})`,
+            })),
+            {
+              key: "overdue",
+              label: `Overdue (${visibleTasks.filter(isOverdue).length})`,
+            },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => {
+                setStatusFilter(tab.key);
+                if (tab.key === "all") onShowAll?.();
+              }}
+              className={
+                statusFilter === tab.key
+                  ? "d-btn !px-3 !py-1 text-xs"
+                  : "d-btn-ghost !px-3 !py-1 text-xs"
+              }
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <input
+          type="text"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          placeholder="Search tasks or assignee..."
+          className="d-field !w-full sm:!w-64 !py-1.5 text-sm"
+        />
+      </div>
+
       {notice && (
         <div
-          role="status"
-          className="rounded-xl border border-green-400/30 bg-green-500/10 p-3 text-sm text-green-300"
+          role={notice.type === "err" ? "alert" : "status"}
+          className={`rounded-xl border p-3 text-sm ${
+            notice.type === "err"
+              ? "border-red-400/30 bg-red-500/10 text-red-300"
+              : "border-green-400/30 bg-green-500/10 text-green-300"
+          }`}
         >
-          {notice}
-          <span className="ml-2 text-xs text-green-200/70">
-            Refreshing task board...
-          </span>
+          {notice.text}
         </div>
       )}
 
-      {visibleTasks.length === 0 && (
+      {filteredTasks.length === 0 && (
         <div className="d-panel p-10 text-center">
           <p className="serif text-2xl font-semibold">
-            No tasks here yet
+            {visibleTasks.length === 0
+              ? relevantTeamTasks.length > 0
+                ? "No individual tasks here yet"
+                : "No tasks here yet"
+              : "No matching tasks"}
           </p>
 
           <p className="d-muted mt-1 text-sm">
-            {role === "manager"
-              ? "Click Quick Create to add the first task."
-              : "Nothing is assigned to you right now."}
+            {visibleTasks.length === 0
+              ? role === "manager"
+                ? "Click Quick Create to add the first task."
+                : relevantTeamTasks.length > 0
+                  ? "Your group project tasks are shown below."
+                  : "Nothing is assigned to you right now."
+              : "Try clearing the filter or search query."}
           </p>
         </div>
       )}
 
-      {visibleTasks.length > 0 && mode === "kanban" && (
+      {filteredTasks.length > 0 && mode === "kanban" && (
         <div className="grid gap-4 xl:grid-cols-3">
           {COLS.map((col) => {
-            const items = visibleTasks.filter(
+            const items = filteredTasks.filter(
               (task) => task.status === col.key
             );
 
@@ -1172,6 +1591,7 @@ export default function TaskBoard() {
                       key={getTaskId(task)}
                       task={task}
                       onTaskAction={handleTaskAction}
+                      onEditTask={setEditingTask}
                     />
                   ))}
 
@@ -1191,7 +1611,7 @@ export default function TaskBoard() {
         </div>
       )}
 
-      {visibleTasks.length > 0 && mode === "list" && (
+      {filteredTasks.length > 0 && mode === "list" && (
         <div className="d-panel overflow-x-auto">
           <table className="w-full min-w-[700px] text-left text-sm">
             <thead className="d-muted text-xs uppercase tracking-widest">
@@ -1205,7 +1625,7 @@ export default function TaskBoard() {
             </thead>
 
             <tbody>
-              {visibleTasks.map((task) => {
+              {filteredTasks.map((task) => {
                 const owner = employees.find(
                   (employee) => employee.id === task.assignedTo
                 );
@@ -1266,9 +1686,102 @@ export default function TaskBoard() {
         </div>
       )}
 
+      {relevantTeamTasks.length > 0 && (
+        <section className="d-panel space-y-4 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FolderKanban size={20} className="text-[#f3b7d3]" />
+              <h2 className="serif text-2xl font-semibold">
+                Group Project Tasks
+              </h2>
+            </div>
+            <span className="d-tag">{relevantTeamTasks.length}</span>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {relevantTeamTasks.map((task) => {
+              const tid = String(task.id || task._id);
+              const isBusy = busyTeamTaskId === tid;
+              const currentStatus = String(task.status || "todo").toLowerCase();
+              const assigneeNames = (
+                Array.isArray(task.assignedTo)
+                  ? task.assignedTo
+                  : task.assignedTo
+                    ? [task.assignedTo]
+                    : []
+              )
+                .map((person) => {
+                  if (typeof person === "object" && person?.name) {
+                    return person.name;
+                  }
+                  const pid = String(person?._id || person?.id || person || "");
+                  return employees.find((e) => e.id === pid)?.name || "";
+                })
+                .filter(Boolean)
+                .join(", ");
+
+              return (
+                <div key={`${task.projectId}-${tid}`} className="d-card space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs text-[#d98aab]">{task.projectName}</p>
+                      <h3 className="font-semibold">{task.title}</h3>
+                    </div>
+                    <span className="d-tag">
+                      {TEAM_STATUS_OPTIONS.find((s) => s.value === currentStatus)?.label || currentStatus}
+                    </span>
+                  </div>
+
+                  {task.description && (
+                    <p className="d-muted text-xs">{task.description}</p>
+                  )}
+
+                  <div className="d-muted flex flex-wrap gap-3 text-xs">
+                    {assigneeNames && <span>Assigned: {assigneeNames}</span>}
+                    <span>Priority: {task.priority || "medium"}</span>
+                    {task.dueDate && (
+                      <span>Due: {String(task.dueDate).slice(0, 10)}</span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 border-t border-[rgba(243,183,211,.12)] pt-2">
+                    {TEAM_STATUS_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={isBusy || currentStatus === opt.value}
+                        onClick={() =>
+                          handleTeamTaskStatus(task.projectId, tid, opt.value)
+                        }
+                        className={
+                          currentStatus === opt.value
+                            ? "d-btn !px-3 !py-1 text-xs"
+                            : "d-btn-ghost !px-3 !py-1 text-xs"
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {creating && (
         <CreateTaskModal
           onClose={() => setCreating(false)}
+        />
+      )}
+
+      {editingTask && (
+        <EditTaskModal
+          task={editingTask}
+          employees={employees}
+          onSave={updateTask}
+          onClose={() => setEditingTask(null)}
         />
       )}
     </div>

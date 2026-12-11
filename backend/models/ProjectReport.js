@@ -55,6 +55,16 @@ const projectReportSchema = new mongoose.Schema(
       ref: "Employee",
       required: true,
     },
+
+    pineconeIndexed: {
+      type: Boolean,
+      default: false,
+    },
+
+    chunksStored: {
+      type: Number,
+      default: 0,
+    },
   },
   { timestamps: true }
 );

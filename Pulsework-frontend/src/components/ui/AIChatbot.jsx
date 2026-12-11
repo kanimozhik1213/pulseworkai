@@ -8,10 +8,10 @@ import {
   LoaderCircle,
   MessageCircle,
 } from "lucide-react";
+import api from "../../config/api";
 import "./AIChatbot.css";
 
-const API_URL = "https://pulseworkai-final.onrender.com/api";
-const TOKEN_KEY = "pulseworks_token_v6";
+const TOKEN_KEY = "pulseworks_auth_token";
 
 export default function AIChatbot() {
   const [isOpen, setIsOpen] = useState(false);
@@ -41,7 +41,7 @@ export default function AIChatbot() {
 
     if (!userMessage || loading) return;
 
-    const token = localStorage.getItem(TOKEN_KEY);
+    const token = sessionStorage.getItem(TOKEN_KEY);
 
     if (!token) {
       setMessages((prev) => [
@@ -53,6 +53,8 @@ export default function AIChatbot() {
       ]);
       return;
     }
+
+    const recentHistory = messages.slice(-10);
 
     setMessages((prev) => [
       ...prev,
@@ -66,22 +68,16 @@ export default function AIChatbot() {
     setLoading(true);
 
     try {
-      const response = await fetch(API_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          message: userMessage,
-        }),
+      const response = await api.post("/ai/chat", {
+        message: userMessage,
+        history: recentHistory,
       });
 
-      const data = await response.json();
+      const data = response.data;
 
-      if (!response.ok) {
+      if (!data?.response) {
         throw new Error(
-          data.message || "Unable to get AI response."
+          data?.message || "Unable to get AI response."
         );
       }
 
@@ -97,7 +93,10 @@ export default function AIChatbot() {
         ...prev,
         {
           role: "assistant",
-          content: error.message || "Something went wrong.",
+          content:
+            error?.response?.data?.message ||
+            error.message ||
+            "Something went wrong.",
         },
       ]);
     } finally {

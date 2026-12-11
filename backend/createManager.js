@@ -35,6 +35,15 @@ async function createManager() {
 
     if (existingManager) {
       if (existingManager.accountRole === "manager") {
+        if (process.argv.includes("--update")) {
+          existingManager.password = await bcrypt.hash(MANAGER.password, 12);
+          existingManager.failedLoginAttempts = 0;
+          existingManager.lockUntil = null;
+          existingManager.approvalStatus = "approved";
+          await existingManager.save();
+          console.log("Manager password updated successfully.");
+          return;
+        }
         console.log("Manager account already exists.");
         return;
       }

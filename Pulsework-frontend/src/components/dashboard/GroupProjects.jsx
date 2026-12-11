@@ -168,7 +168,7 @@ export default function GroupProjects() {
         type: "group",
         taskGroupId: selectedGroupId,
         memberIds,
-        dueDate: dueDate || null,
+        dueDate: dueDate || "",
       });
 
       // IMPORTANT: Check the returned result.
@@ -445,8 +445,30 @@ export default function GroupProjects() {
 
                 <p className="mt-2 text-sm text-white/70">
                   {getGroupMembers(selectedGroup).length} employees
-                  will automatically be added to this project.
+                  will automatically be added to this project:
                 </p>
+
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(selectedGroup.members || []).map((member, idx) => {
+                    const memberName =
+                      typeof member === "object"
+                        ? member.name || member.employeeId || "Member"
+                        : String(member);
+                    const memberSub =
+                      typeof member === "object" && member.employeeId
+                        ? ` (${member.employeeId})`
+                        : "";
+                    return (
+                      <span
+                        key={getMemberId(member) || idx}
+                        className="rounded-full border border-fuchsia-300/30 bg-black/20 px-3 py-1 text-xs text-fuchsia-100"
+                      >
+                        {memberName}
+                        {memberSub}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

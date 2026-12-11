@@ -45,6 +45,7 @@ router.get(
 
 router.put(
   "/:id",
+  managerOnly,
   projectController.updateProject
 );
 
@@ -83,6 +84,12 @@ router.post(
   "/:id/tasks",
   managerOnly,
   projectController.createTeamTask
+);
+
+router.put(
+  "/:id/tasks/:taskId",
+  managerOnly,
+  projectController.updateTeamTask
 );
 
 router.patch(

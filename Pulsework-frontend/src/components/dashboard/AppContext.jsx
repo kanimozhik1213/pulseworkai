@@ -10,7 +10,8 @@ import {
 } from "react";
 
 import { uid, STATUS_LABEL, getAssigneeId } from "./data";
-import api from "../../config/api";
+import { io } from "socket.io-client";
+import api, { SOCKET_BASE_URL } from "../../config/api";
 
 const Ctx = createContext(null);
 
@@ -92,6 +93,7 @@ const groupHasEmployee = (group, employeeId) =>
 const formatProject = (project) => ({
   ...project,
   id: String(project._id || project.id || ""),
+  taskGroupId: getId(project.taskGroupId) || null,
   members: (project.members || []).map((member) => {
     if (typeof member === "object" && member !== null) {
       return formatEmployee(member);
@@ -107,7 +109,11 @@ const formatProject = (project) => ({
   teamTasks: (project.teamTasks || []).map((task) => ({
     ...task,
     id: task._id || task.id,
-    assignedTo: getId(task.assignedTo),
+    assignedTo: Array.isArray(task.assignedTo)
+      ? task.assignedTo
+      : task.assignedTo
+        ? [task.assignedTo]
+        : [],
   })),
 });
 
@@ -221,7 +227,8 @@ export function AppProvider({ children }) {
     };
   });
 
-  const [authLoading, setAuthLoading] = useState(true);
+  const [authLoading] = useState(false);
+  const [socket, setSocket] = useState(null);
 
   /* ---------- current logged-in user ---------- */
 
@@ -239,11 +246,31 @@ export function AppProvider({ children }) {
 
   const me = rawMe;
 
-  /* ---------- finish session initialization ---------- */
+  /* ---------- live socket connection ---------- */
 
   useEffect(() => {
-    setAuthLoading(false);
-  }, []);
+    const token = sessionStorage.getItem(TOKEN_KEY);
+
+    if (!session.meId || !session.role || !token) {
+      return undefined;
+    }
+
+    const client = io(SOCKET_BASE_URL, {
+      withCredentials: true,
+      auth: { token },
+      transports: ["websocket", "polling"],
+    });
+
+    const connectTimer = setTimeout(() => {
+      setSocket(client);
+    }, 0);
+
+    return () => {
+      clearTimeout(connectTimer);
+      client.disconnect();
+      setSocket(null);
+    };
+  }, [session.meId, session.role]);
 
   /* ---------- clear invalid session ---------- */
 
@@ -678,7 +705,7 @@ export function AppProvider({ children }) {
         type: "group",
         taskGroupId,
         memberIds,
-        dueDate: data.dueDate || null,
+        dueDate: data.dueDate || "",
       });
 
       const projectData =
@@ -692,6 +719,13 @@ export function AppProvider({ children }) {
       }
 
       const savedProject = formatProject(projectData);
+
+      if (!savedProject.taskGroupId) {
+        return {
+          success: false,
+          message: "The server did not return the linked TaskGroup ID.",
+        };
+      }
 
       setGroupProjects((previous) => [
         savedProject,
@@ -759,7 +793,9 @@ export function AppProvider({ children }) {
 
   const employees =
     role === "manager"
-      ? allEmployees
+      ? allEmployees.filter(
+          (employee) => employee.accountRole !== "manager"
+        )
       : role === "employee" && me
         ? [me]
         : [];
@@ -1889,6 +1925,74 @@ export function AppProvider({ children }) {
     }
   };
 
+  /* ---------- manager: update task ---------- */
+
+  const updateTask = async (taskId, updates) => {
+    if (role !== "manager") {
+      return {
+        success: false,
+        message: "Only the manager can update task details.",
+      };
+    }
+
+    try {
+      const response = await api.put(`/tasks/${taskId}`, updates);
+      const updatedTask = formatTask(
+        response.data.task || response.data
+      );
+
+      setAllTasks((previous) =>
+        previous.map((item) =>
+          String(item.id) === String(taskId) ? updatedTask : item
+        )
+      );
+
+      return {
+        success: true,
+        task: updatedTask,
+        message: response.data.message || "Task updated successfully.",
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(error, "Unable to update task."),
+      };
+    }
+  };
+
+  /* ---------- update group project team task status ---------- */
+
+  const updateTeamTaskStatus = async (projectId, taskId, status) => {
+    try {
+      const response = await api.patch(
+        `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/status`,
+        { status }
+      );
+
+      const projectData = response.data?.project;
+      if (projectData) {
+        const formatted = formatProject(projectData);
+        setGroupProjects((previous) =>
+          previous.map((p) =>
+            String(p.id) === String(formatted.id) ? formatted : p
+          )
+        );
+      } else {
+        await loadGroupProjects();
+      }
+
+      return {
+        success: true,
+        message: response.data?.message || "Team task status updated.",
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(error, "Unable to update team task status."),
+      };
+    }
+  };
+
   /* ---------- toggle subtask ---------- */
 
   const toggleSubtask = async (taskId, subId) => {
@@ -1976,6 +2080,7 @@ export function AppProvider({ children }) {
       value={{
         role,
         me,
+        socket,
         employees,
         tasks,
         visibleTasks,
@@ -2024,8 +2129,10 @@ export function AppProvider({ children }) {
         deleteReport,
 
         addTask,
+        updateTask,
         deleteTask,
         moveTask,
+        updateTeamTaskStatus,
         toggleSubtask,
         canEdit,
       }}

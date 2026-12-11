@@ -15,8 +15,9 @@ const uploadToCloudinary = (buffer, options) =>
 
 // Check whether the logged-in user can access this employee.
 const canAccessEmployee = (req, employee) =>
-  req.user.accountRole === "manager" ||
-  req.user.employeeId === employee.employeeId;
+  String(req.user?.accountRole || "").toLowerCase() === "manager" ||
+  String(req.user?.employeeId || "").toLowerCase() ===
+    String(employee?.employeeId || "").toLowerCase();
 
 // PROFILE IMAGE UPLOAD
 exports.uploadProfileImage = async (req, res, next) => {

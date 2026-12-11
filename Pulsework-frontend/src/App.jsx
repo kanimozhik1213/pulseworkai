@@ -27,6 +27,18 @@ function App() {
           element={<AppShell />}
         />
 
+        {/* Group project workspace route */}
+        <Route
+          path="/project/:projectId"
+          element={<AppShell />}
+        />
+
+        {/* Manager task creation route */}
+        <Route
+          path="/manager/createtask"
+          element={<AppShell />}
+        />
+
         <Route
           path="*"
           element={<Navigate to="/" replace />}

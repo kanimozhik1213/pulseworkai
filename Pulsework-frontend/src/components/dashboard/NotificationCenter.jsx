@@ -15,13 +15,23 @@ import { relTime } from "./data";
 const DOT = {
   task_done: "#22c55e",
   task_approved: "#22c55e",
+  task_completed: "#22c55e",
   task_status: "#a855f7",
   task_assigned: "#ff4d9d",
+  task_updated: "#c4b5fd",
   task_open: "#f3b7d3",
   task_claimed: "#c4b5fd",
   task_submitted: "#60a5fa",
   task_revision: "#fbbf24",
   task_deleted: "#ef4444",
+  employee_registered: "#fbbf24",
+  employee_approved: "#22c55e",
+  employee_rejected: "#ef4444",
+  project_assigned: "#ff4d9d",
+  project_task: "#ff4d9d",
+  project_milestone: "#a855f7",
+  project_status: "#60a5fa",
+  project_removed: "#ef4444",
 };
 
 export default function NotificationCenter({ onOpenBoard }) {
@@ -93,22 +103,14 @@ export default function NotificationCenter({ onOpenBoard }) {
         });
       }
 
-      setItems((prev) => {
-        const map = new Map();
-
-        [...list, ...prev].forEach((notification) => {
-          if (!map.has(notification._id)) {
-            map.set(notification._id, notification);
-          }
-        });
-
-        return [...map.values()]
+      setItems(
+        [...list]
           .sort(
             (a, b) =>
               new Date(b.createdAt) - new Date(a.createdAt)
           )
-          .slice(0, 50);
-      });
+          .slice(0, 50)
+      );
     } catch {
       // Ignore temporary notification loading errors.
     }

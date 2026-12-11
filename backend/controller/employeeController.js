@@ -4,7 +4,10 @@ const File = require("../models/file");
 const cloudinary = require("../config/cloudinaryConfig");
 const generateToken = require("../utils/generateToken");
 const logger = require("../config/logger");
-const { notifyAllManagers } = require("../utils/sendNotification");
+const {
+  sendNotification,
+  notifyAllManagers,
+} = require("../utils/sendNotification");
 const { validatePassword } = require("../utils/passwordPolicy");
 
 const {
@@ -27,12 +30,20 @@ const toSkills = (skills) =>
         .map((s) => s.trim())
         .filter(Boolean);
 
-const cookieOptions = {
-  httpOnly: true,
-  secure: true,
-  sameSite: "none",
-  maxAge: 7 * 24 * 60 * 60 * 1000,
-  path: "/",
+const getCookieOptions = (req) => {
+  const isHttps = Boolean(
+    req?.secure ||
+      req?.headers?.["x-forwarded-proto"] === "https" ||
+      process.env.NODE_ENV === "production"
+  );
+
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: isHttps ? "none" : "lax",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: "/",
+  };
 };
 
 const safeEmployee = (employee) => {
@@ -187,15 +198,17 @@ exports.loginEmployee = async (req, res, next) => {
 
     const token = generateToken(employee);
 
-    res.clearCookie("managerToken", cookieOptions);
-    res.clearCookie("employeeToken", cookieOptions);
+    const cookieOpts = getCookieOptions(req);
+
+    res.clearCookie("managerToken", cookieOpts);
+    res.clearCookie("employeeToken", cookieOpts);
 
     const cookieName =
       employee.accountRole === "manager"
         ? "managerToken"
         : "employeeToken";
 
-    res.cookie(cookieName, token, cookieOptions);
+    res.cookie(cookieName, token, cookieOpts);
 
     logger.info("Login success", {
       type: "audit",
@@ -219,19 +232,129 @@ exports.loginEmployee = async (req, res, next) => {
 // ======================================
 // EMPLOYEE REGISTRATION
 // POST /api/employees/register
-// Employee submits name, email and role.
-// No Employee account is created here.
+// Supports full employee registration (pending Employee account)
+// as well as legacy email-only registration requests.
 // ======================================
 
 exports.registerEmployee = async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
-
     const email = String(req.body.email || "")
       .trim()
       .toLowerCase();
-
     const role = String(req.body.role || "").trim();
+    const employeeId = String(req.body.employeeId || "").trim();
+    const password = String(req.body.password || "");
+    const skills = toSkills(req.body.skills);
+
+    const hasAccountCredentials = Boolean(
+      employeeId || password || req.body.skills !== undefined
+    );
+
+    if (hasAccountCredentials) {
+      if (!name || !employeeId || !role || !password) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Enter your full name, Employee ID, role, and password.",
+        });
+      }
+
+      if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Employee ID must be 3 to 20 letters, numbers, - or _.",
+        });
+      }
+
+      if (employeeId.toLowerCase().startsWith("manager")) {
+        return res.status(400).json({
+          success: false,
+          message: "This Employee ID is not available.",
+        });
+      }
+
+      if (email) {
+        const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailPattern.test(email)) {
+          return res.status(400).json({
+            success: false,
+            message: "Enter a valid email address.",
+          });
+        }
+      }
+
+      if (!checkPassword(password, res)) return;
+
+      if (await Employee.exists(byEmployeeId(employeeId))) {
+        return res.status(409).json({
+          success: false,
+          message: "This Employee ID is already registered.",
+        });
+      }
+
+      if (email && (await Employee.exists({ email }))) {
+        return res.status(409).json({
+          success: false,
+          message: "An employee account already exists with this email.",
+        });
+      }
+
+      const employeeData = {
+        name,
+        employeeId,
+        role,
+        accountRole: "employee",
+        approvalStatus: "pending",
+        skills,
+        password: await bcrypt.hash(password, 10),
+      };
+
+      if (email) {
+        employeeData.email = email;
+      }
+
+      const pendingEmployee = await Employee.create(employeeData);
+
+      try {
+        const managers = await Employee.find({
+          accountRole: "manager",
+        })
+          .select("_id name employeeId accountRole")
+          .lean();
+
+        const io = req.app.get("io");
+
+        if (managers.length > 0) {
+          await notifyAllManagers(io, managers, {
+            title: "New employee registration",
+            message: `${name} (${employeeId}) registered as ${role} and is waiting for your approval.`,
+            type: "employee_registered",
+          });
+        }
+      } catch (notificationError) {
+        logger.error(
+          "Registration notification failed",
+          notificationError
+        );
+      }
+
+      logger.info("Employee registration pending approval", {
+        type: "audit",
+        action: "employee_register",
+        employeeId,
+        role,
+        ip: req.ip,
+      });
+
+      return res.status(201).json({
+        success: true,
+        message:
+          "Registration submitted successfully! Please wait for manager approval before logging in.",
+        employee: safeEmployee(pendingEmployee),
+      });
+    }
 
     if (!name || !email || !role) {
       return res.status(400).json({
@@ -341,7 +464,7 @@ exports.registerEmployee = async (req, res, next) => {
       return res.status(409).json({
         success: false,
         message:
-          "A registration request already exists for this email.",
+          "An account or registration request already exists with this Employee ID or email.",
       });
     }
 
@@ -356,8 +479,9 @@ exports.registerEmployee = async (req, res, next) => {
 
 exports.logoutEmployee = async (req, res, next) => {
   try {
-    res.clearCookie("managerToken", cookieOptions);
-    res.clearCookie("employeeToken", cookieOptions);
+    const cookieOpts = getCookieOptions(req);
+    res.clearCookie("managerToken", cookieOpts);
+    res.clearCookie("employeeToken", cookieOpts);
 
     logger.info("Logout", {
       type: "audit",
@@ -416,6 +540,7 @@ exports.getEmployees = async (req, res, next) => {
 exports.getPendingEmployees = async (req, res, next) => {
   try {
     const employees = await Employee.find({
+      accountRole: "employee",
       approvalStatus: "pending",
     }).sort({ createdAt: 1 });
 
@@ -452,6 +577,17 @@ exports.approveEmployee = async (req, res, next) => {
 
     await employee.save();
 
+    try {
+      const io = req.app.get("io");
+      await sendNotification(io, employee, {
+        title: "Registration approved",
+        message: `Welcome ${employee.name}! Your account (${employee.employeeId}) has been approved by the manager. You can now log in.`,
+        type: "employee_approved",
+      });
+    } catch (notificationError) {
+      logger.error("Approval notification failed", notificationError);
+    }
+
     logger.info("Employee registration approved", {
       type: "audit",
       action: "employee_approve",
@@ -470,7 +606,7 @@ exports.approveEmployee = async (req, res, next) => {
 };
 
 // ======================================
-// OLD EMPLOYEE REJECTION
+// EMPLOYEE REJECTION
 // PATCH /api/employees/:id/reject
 // ======================================
 
@@ -490,7 +626,19 @@ exports.rejectEmployee = async (req, res, next) => {
       });
     }
 
-    await employee.deleteOne();
+    employee.approvalStatus = "rejected";
+    await employee.save();
+
+    try {
+      const io = req.app.get("io");
+      await sendNotification(io, employee, {
+        title: "Registration rejected",
+        message: `Hello ${employee.name}, your registration request was not approved by the manager.`,
+        type: "employee_rejected",
+      });
+    } catch (notificationError) {
+      logger.error("Rejection notification failed", notificationError);
+    }
 
     logger.info("Employee registration rejected", {
       type: "audit",
@@ -500,7 +648,9 @@ exports.rejectEmployee = async (req, res, next) => {
     });
 
     return res.json({
+      success: true,
       message: `${employee.name}'s request was rejected.`,
+      employee: safeEmployee(employee),
     });
   } catch (error) {
     next(error);
@@ -720,6 +870,17 @@ exports.approveRegistrationRequest = async (req, res, next) => {
     request.reviewedAt = new Date();
 
     await request.save();
+
+    try {
+      const io = req.app.get("io");
+      await sendNotification(io, employee, {
+        title: "Registration approved",
+        message: `Welcome ${employee.name}! Your account (${employee.employeeId}) has been approved.`,
+        type: "employee_approved",
+      });
+    } catch (notificationError) {
+      logger.error("Approval notification failed", notificationError);
+    }
 
     logger.info("Registration approved and employee created", {
       type: "audit",

@@ -16,9 +16,9 @@ const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const http = require("http");
-const { Server } = require("socket.io");
 
 const connectDB = require("./config/dbConfig");
+const createSocketServer = require("./socket/socket");
 
 const taskGroupRoutes = require("./routes/taskGroupRoutes");
 const projectRoutes = require("./routes/projectRoutes");
@@ -27,6 +27,7 @@ const taskRoutes = require("./routes/taskRoutes");
 const fileRoutes = require("./routes/fileRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const projectReportRoutes = require("./routes/projectReportRoutes");
+const aiRoutes = require("./routes/aiRoutes");
 
 const app = express();
 const server = http.createServer(app);
@@ -84,23 +85,9 @@ app.get("/", (req, res) => {
 });
 
 // SOCKET.IO
-const io = new Server(server, {
-  cors: {
-    origin: allowedOrigins,
-    credentials: true,
-    methods: ["GET", "POST"],
-  },
-});
+const io = createSocketServer(server, allowedOrigins);
 
 app.set("io", io);
-
-io.on("connection", (socket) => {
-  console.log("Socket connected:", socket.id);
-
-  socket.on("disconnect", () => {
-    console.log("Socket disconnected:", socket.id);
-  });
-});
 
 // AUTH COOKIE DIAGNOSTIC
 app.use((req, res, next) => {
@@ -128,6 +115,9 @@ app.use("/api/notifications", notificationRoutes);
 
 // PROJECT REPORT ROUTES
 app.use("/api/project-reports", projectReportRoutes);
+
+// AI ROUTES
+app.use("/api/ai", aiRoutes);
 
 // API NOT FOUND
 app.use("/api", (req, res) => {

@@ -21,7 +21,8 @@ const TASK_PRIORITIES = ["low", "medium", "high"];
 
 const PERSON_FIELDS = "name employeeId role accountRole profileImage";
 
-const isManager = (user) => user?.accountRole === "manager";
+const isManager = (user) =>
+  String(user?.accountRole || "").toLowerCase() === "manager";
 const sameId = (a, b) => String(a || "") === String(b || "");
 const getIo = (req) => req.app.get("io");
 
@@ -100,7 +101,6 @@ const serializeProject = (project) => {
   return {
     id: String(p._id),
 
-    // TaskGroup connection
     taskGroupId: p.taskGroupId
       ? String(p.taskGroupId._id || p.taskGroupId)
       : null,
@@ -171,6 +171,7 @@ const fetchEmployees = async (ids) => {
   const employees = await Employee.find({
     _id: { $in: ids },
     accountRole: "employee",
+    approvalStatus: { $nin: ["pending", "rejected"] },
   })
     .select(PERSON_FIELDS)
     .lean();
@@ -242,6 +243,7 @@ exports.getProjectEmployees = async (req, res, next) => {
   try {
     const employees = await Employee.find({
       accountRole: "employee",
+      approvalStatus: { $nin: ["pending", "rejected"] },
     })
       .select(PERSON_FIELDS)
       .sort({ name: 1 })
@@ -324,6 +326,11 @@ exports.getProjectById = async (req, res, next) => {
 
 exports.createProject = async (req, res, next) => {
   try {
+    console.log("========== GROUP PROJECT DEBUG ==========");
+    console.log("Request type:", req.body.type);
+    console.log("Received taskGroupId:", req.body.taskGroupId);
+    console.log("Received memberIds:", req.body.memberIds);
+
     const name = String(req.body.name || "").trim();
 
     if (name.length < 3) {
@@ -335,18 +342,15 @@ exports.createProject = async (req, res, next) => {
     const type = req.body.type === "group" ? "group" : "individual";
     const taskGroupId = String(req.body.taskGroupId || "").trim();
 
+    let verifiedTaskGroupId = null;
+
     let ids = uniqueIds(req.body.memberIds);
 
     if (!isManager(req.user)) {
       ids = uniqueIds([...ids, String(req.user._id)]);
     }
 
-    const rule = validateMemberRules(type, ids);
-    if (rule) {
-      return res.status(400).json({ message: rule });
-    }
-
-    // Validate and verify the TaskGroup for group projects.
+    // Verify and retain the TaskGroup ObjectId.
     if (type === "group") {
       if (!taskGroupId) {
         return res.status(400).json({
@@ -360,13 +364,50 @@ exports.createProject = async (req, res, next) => {
         });
       }
 
-      const taskGroup = await TaskGroup.findById(taskGroupId).lean();
+      const taskGroup = await TaskGroup.findById(taskGroupId)
+        .select("_id name members")
+        .lean();
 
       if (!taskGroup) {
         return res.status(404).json({
           message: "The selected task group was not found.",
         });
       }
+
+      verifiedTaskGroupId = taskGroup._id;
+
+      const groupMemberIds = uniqueIds(taskGroup.members);
+      if (ids.length === 0) {
+        ids = groupMemberIds;
+      } else if (
+        groupMemberIds.length > 0 &&
+        !ids.every((id) => groupMemberIds.includes(id))
+      ) {
+        return res.status(400).json({
+          message: "Project members must belong to the selected task group.",
+        });
+      }
+
+      const duplicateProject = await Project.findOne({
+        type: "group",
+        taskGroupId: verifiedTaskGroupId,
+        name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+      }).select("_id");
+
+      if (duplicateProject) {
+        return res.status(409).json({
+          message: "A group project with this name already exists for the selected task group.",
+        });
+      }
+
+      console.log("Verified TaskGroup:", taskGroup.name);
+      console.log("Verified TaskGroup ID:", String(verifiedTaskGroupId));
+    }
+
+    const rule = validateMemberRules(type, ids);
+
+    if (rule) {
+      return res.status(400).json({ message: rule });
     }
 
     if (type === "individual" && taskGroupId) {
@@ -388,8 +429,8 @@ exports.createProject = async (req, res, next) => {
       description: String(req.body.description || "").trim(),
       type,
 
-      // Save the TaskGroup reference in MongoDB.
-      taskGroupId: type === "group" ? taskGroupId : null,
+      // Save the verified TaskGroup ObjectId.
+      taskGroupId: verifiedTaskGroupId,
 
       dueDate: String(req.body.dueDate || ""),
       members: employees.map((employee) => employee._id),
@@ -404,6 +445,31 @@ exports.createProject = async (req, res, next) => {
 
       createdBy: req.user._id,
     });
+
+    console.log("Created Project ID:", String(project._id));
+    console.log(
+      "Saved taskGroupId:",
+      project.taskGroupId ? String(project.taskGroupId) : null
+    );
+
+    // Read the saved document back from MongoDB.
+    const savedProject = await Project.findById(project._id).lean();
+
+    console.log(
+      "MongoDB taskGroupId:",
+      savedProject?.taskGroupId
+        ? String(savedProject.taskGroupId)
+        : null
+    );
+
+    if (
+      type === "group" &&
+      !savedProject?.taskGroupId
+    ) {
+      throw new Error(
+        "TaskGroup ID was not saved in the Project document. Check the Project schema."
+      );
+    }
 
     await project.populate("members", PERSON_FIELDS);
     await project.populate("teamTasks.assignedTo", PERSON_FIELDS);
@@ -446,6 +512,12 @@ exports.createProject = async (req, res, next) => {
       })
     );
   } catch (error) {
+    logger.error("Create project failed", {
+      message: error.message,
+      stack: error.stack,
+      taskGroupId: req.body?.taskGroupId,
+    });
+
     next(error);
   }
 };
@@ -468,7 +540,27 @@ exports.updateProject = async (req, res, next) => {
       });
     }
 
-    const { name, description, dueDate, memberIds } = req.body;
+    const { name, description, dueDate, memberIds, taskGroupId } = req.body;
+
+    if (
+      project.type === "group" &&
+      taskGroupId !== undefined &&
+      String(taskGroupId || "").trim() !== String(project.taskGroupId || "")
+    ) {
+      const nextGroupId = String(taskGroupId || "").trim();
+      if (!nextGroupId || !mongoose.isValidObjectId(nextGroupId)) {
+        return res.status(400).json({
+          message: "A valid TaskGroup ID is required for a group project.",
+        });
+      }
+      const existingGroup = await TaskGroup.findById(nextGroupId).select("_id").lean();
+      if (!existingGroup) {
+        return res.status(404).json({
+          message: "The selected task group was not found.",
+        });
+      }
+      project.taskGroupId = existingGroup._id;
+    }
 
     if (name !== undefined) {
       const value = String(name).trim();
@@ -506,7 +598,26 @@ exports.updateProject = async (req, res, next) => {
         ids = uniqueIds([...ids, String(project.createdBy)]);
       }
 
+      if (
+        project.type === "group" &&
+        project.taskGroupId
+      ) {
+        const linkedGroup = await TaskGroup.findById(project.taskGroupId)
+          .select("members")
+          .lean();
+        const allowedMemberIds = uniqueIds(linkedGroup?.members || []);
+        if (
+          allowedMemberIds.length > 0 &&
+          !ids.every((id) => allowedMemberIds.includes(id))
+        ) {
+          return res.status(400).json({
+            message: "Project members must belong to the linked task group.",
+          });
+        }
+      }
+
       const rule = validateMemberRules(project.type, ids);
+
       if (rule) {
         return res.status(400).json({ message: rule });
       }
@@ -842,7 +953,7 @@ exports.toggleMilestone = async (req, res, next) => {
 
 exports.updateStatus = async (req, res, next) => {
   try {
-    const status = req.body.status;
+    const status = String(req.body.status || "").toLowerCase();
 
     if (!STATUSES.includes(status)) {
       return res.status(400).json({
@@ -949,7 +1060,8 @@ exports.createTeamTask = async (req, res, next) => {
 
     const title = String(req.body.title || "").trim();
     const description = String(req.body.description || "").trim();
-    const priority = req.body.priority || "medium";
+    const priority = String(req.body.priority || "medium").toLowerCase();
+    const status = String(req.body.status || "todo").toLowerCase();
     const dueDate = String(req.body.dueDate || "");
     const assignedIds = uniqueIds(req.body.assignedTo);
 
@@ -962,6 +1074,12 @@ exports.createTeamTask = async (req, res, next) => {
     if (!TASK_PRIORITIES.includes(priority)) {
       return res.status(400).json({
         message: "Invalid task priority.",
+      });
+    }
+
+    if (!TASK_STATUSES.includes(status)) {
+      return res.status(400).json({
+        message: "Invalid task status.",
       });
     }
 
@@ -994,7 +1112,7 @@ exports.createTeamTask = async (req, res, next) => {
       dueDate,
       assignedTo: assignedIds,
       createdBy: req.user._id,
-      status: "todo",
+      status,
     });
 
     addActivity(
@@ -1025,10 +1143,159 @@ exports.createTeamTask = async (req, res, next) => {
       project: serializeProject(project),
     });
 
-    notifyProject(io, project, req.user, {
-      title: "New team task assigned",
-      message: `${req.user.name} created "${title}" in "${project.name}"`,
-      type: "project_task",
+    const assignedMembers = (project.members || []).filter((member) =>
+      assignedIds.includes(String(member._id || member))
+    );
+
+    safely(() =>
+      notifyAllEmployees(io, assignedMembers, {
+        title: "New team task assigned",
+        message: `${req.user.name} assigned you "${title}" in "${project.name}"`,
+        type: "project_task",
+        relatedProject: project._id,
+      })
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.updateTeamTask = async (req, res, next) => {
+  try {
+    if (!isManager(req.user)) {
+      return res.status(403).json({
+        message: "Only managers can update team task details.",
+      });
+    }
+
+    const project = await loadProject(req.params.id);
+
+    if (!project) {
+      return res.status(404).json({
+        message: "Project not found.",
+      });
+    }
+
+    const task = project.teamTasks.id(req.params.taskId);
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Team task not found.",
+      });
+    }
+
+    const previousAssignees = (task.assignedTo || []).map((p) =>
+      String(p._id || p)
+    );
+    const previousDueDate = task.dueDate || "";
+    const previousStatus = task.status;
+
+    if (req.body.title !== undefined) {
+      const title = String(req.body.title || "").trim();
+      if (!title) {
+        return res.status(400).json({ message: "Enter a task title." });
+      }
+      task.title = title;
+    }
+
+    if (req.body.description !== undefined) {
+      task.description = String(req.body.description || "").trim();
+    }
+
+    if (req.body.priority !== undefined) {
+      const priority = String(req.body.priority || "").toLowerCase();
+      if (!TASK_PRIORITIES.includes(priority)) {
+        return res.status(400).json({ message: "Invalid task priority." });
+      }
+      task.priority = priority;
+    }
+
+    if (req.body.dueDate !== undefined) {
+      task.dueDate = String(req.body.dueDate || "");
+    }
+
+    if (req.body.status !== undefined) {
+      const status = String(req.body.status || "").toLowerCase();
+      if (!TASK_STATUSES.includes(status)) {
+        return res.status(400).json({ message: "Invalid task status." });
+      }
+      task.status = status;
+    }
+
+    let newlyAssignedIds = [];
+
+    if (req.body.assignedTo !== undefined) {
+      const assignedIds = uniqueIds(req.body.assignedTo);
+      if (!assignedIds.length) {
+        return res.status(400).json({
+          message: "Assign the task to at least one project member.",
+        });
+      }
+      if (!assignedIds.every((id) => mongoose.isValidObjectId(id))) {
+        return res.status(400).json({ message: "Invalid employee selected." });
+      }
+      const projectMemberIds = project.members.map((member) =>
+        String(member._id || member)
+      );
+      if (!assignedIds.every((id) => projectMemberIds.includes(id))) {
+        return res.status(400).json({
+          message: "Tasks can only be assigned to project members.",
+        });
+      }
+      newlyAssignedIds = assignedIds.filter(
+        (id) => !previousAssignees.includes(id)
+      );
+      task.assignedTo = assignedIds;
+    }
+
+    task.updatedAt = new Date();
+    addActivity(
+      project,
+      `${req.user.name} updated team task "${task.title}"`,
+      req.user.name
+    );
+
+    await project.save();
+    await project.populate("members", PERSON_FIELDS);
+    await project.populate("teamTasks.assignedTo", PERSON_FIELDS);
+
+    const io = getIo(req);
+    emitProject(io, "project:updated", project);
+
+    res.json({
+      message: "Team task updated successfully.",
+      project: serializeProject(project),
+    });
+
+    safely(async () => {
+      const currentAssigneeIds = (task.assignedTo || []).map((p) =>
+        String(p._id || p)
+      );
+      const notifyTargets = (project.members || []).filter((member) =>
+        currentAssigneeIds.includes(String(member._id || member))
+      );
+
+      if (newlyAssignedIds.length > 0) {
+        const addedMembers = notifyTargets.filter((m) =>
+          newlyAssignedIds.includes(String(m._id || m))
+        );
+        await notifyAllEmployees(io, addedMembers, {
+          title: "Team task assigned",
+          message: `${req.user.name} assigned you "${task.title}" in "${project.name}"`,
+          type: "project_task",
+          relatedProject: project._id,
+        });
+      } else if (
+        (req.body.dueDate !== undefined && task.dueDate !== previousDueDate) ||
+        (req.body.status !== undefined && task.status !== previousStatus)
+      ) {
+        await notifyAllEmployees(io, notifyTargets, {
+          title: "Team task updated",
+          message: `${req.user.name} updated "${task.title}" in "${project.name}"`,
+          type: "project_task",
+          relatedProject: project._id,
+        });
+      }
     });
   } catch (error) {
     next(error);
@@ -1037,7 +1304,7 @@ exports.createTeamTask = async (req, res, next) => {
 
 exports.updateTeamTaskStatus = async (req, res, next) => {
   try {
-    const status = req.body.status;
+    const status = String(req.body.status || "").toLowerCase();
 
     if (!TASK_STATUSES.includes(status)) {
       return res.status(400).json({

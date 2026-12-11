@@ -62,6 +62,18 @@ const protect = async (req, res, next) => {
       });
     }
 
+    if (employee.approvalStatus === "pending") {
+      return res.status(403).json({
+        message: "Your registration is waiting for manager approval.",
+      });
+    }
+
+    if (employee.approvalStatus === "rejected") {
+      return res.status(403).json({
+        message: "Your registration was not approved.",
+      });
+    }
+
     const actualRole = String(
       employee.accountRole || ""
     ).toLowerCase();

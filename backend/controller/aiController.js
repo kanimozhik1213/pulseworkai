@@ -63,9 +63,12 @@ ${prompt.trim()}
   } catch (error) {
     console.error("AI generation error:", error.message);
 
+    const isMissingKey = !process.env.GEMINI_API_KEY;
     return res.status(500).json({
       success: false,
-      message: "Failed to generate task summary. Please try again.",
+      message: isMissingKey
+        ? "GEMINI_API_KEY is missing in backend environment."
+        : "Failed to generate task summary. Please try again.",
     });
   }
 };
@@ -159,9 +162,12 @@ Reply helpfully to the user:
   } catch (error) {
     console.error("AI Chat Error:", error.message);
 
+    const isMissingKey = !process.env.GEMINI_API_KEY;
     return res.status(500).json({
       success: false,
-      message: "AI assistant could not generate a response. Please try again.",
+      message: isMissingKey
+        ? "GEMINI_API_KEY is missing in backend environment."
+        : "AI assistant could not generate a response. Please try again.",
     });
   }
 };

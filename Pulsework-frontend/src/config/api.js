@@ -1,8 +1,20 @@
 
 import axios from "axios";
 
+const isLocalhost =
+  typeof window !== "undefined" &&
+  ["localhost", "127.0.0.1"].includes(window.location.hostname);
+
+export const API_BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (isLocalhost
+    ? "http://localhost:5000/api"
+    : "https://pulseworkai-final.onrender.com/api");
+
+export const SOCKET_BASE_URL = API_BASE_URL.replace(/\/api\/?$/, "");
+
 const api = axios.create({
-  baseURL: "https://pulseworkai-final.onrender.com/api",
+  baseURL: API_BASE_URL,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",

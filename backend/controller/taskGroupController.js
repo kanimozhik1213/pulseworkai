@@ -4,13 +4,13 @@ const mongoose = require("mongoose");
 const TaskGroup = require("../models/TaskGroup");
 const Employee = require("../models/Employee");
 const Task = require("../models/Task");
+const Project = require("../models/Project");
 const TeamActivity = require("../models/TeamActivity");
 
 // Check whether the logged-in user is a manager
 const isManager = (user) => {
   return (
-    user?.role === "Manager" ||
-    user?.accountRole === "manager" ||
+    String(user?.accountRole || "").toLowerCase() === "manager" ||
     user?.isManager === true
   );
 };
@@ -100,12 +100,14 @@ exports.createTaskGroup = async (req, res) => {
 
     const employees = await Employee.find({
       _id: { $in: uniqueMembers },
+      accountRole: "employee",
+      approvalStatus: { $nin: ["pending", "rejected"] },
     }).select("_id");
 
     if (employees.length !== uniqueMembers.length) {
       return res.status(400).json({
         success: false,
-        message: "One or more selected employees do not exist",
+        message: "One or more selected employees are invalid or not approved",
       });
     }
 
@@ -233,6 +235,18 @@ exports.deleteTaskGroup = async (req, res) => {
         success: false,
         message:
           "This team has assigned tasks. Remove or reassign those tasks before deleting the team.",
+      });
+    }
+
+    const linkedProject = await Project.exists({
+      taskGroupId: id,
+    });
+
+    if (linkedProject) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "This team is linked to a group project. Delete or unlink the project before deleting the team.",
       });
     }
 
