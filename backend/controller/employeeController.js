@@ -7,8 +7,12 @@ const generateToken = require("../utils/generateToken");
 const logger = require("../config/logger");
 const { notifyAllManagers } = require("../utils/sendNotification");
 const { validatePassword } = require("../utils/passwordPolicy");
-const { byEmployeeId, cleanEmployee } = require("../utils/employeeHelpers");
+const {
+  byEmployeeId,
+  cleanEmployee,
+} = require("../utils/employeeHelpers");
 const RegistrationRequest = require("../models/RegistrationRequest");
+
 const MAX_FAILED_ATTEMPTS = 4;
 const LOCK_MINUTES = 2;
 
@@ -48,8 +52,10 @@ const formatWait = (seconds) => {
   return m > 0 ? `${m} min ${s} sec` : `${s} sec`;
 };
 
-// Reusable password validation.
-// validatePassword returns { valid, failed, message }, not a string.
+// ======================================
+// PASSWORD VALIDATION
+// ======================================
+
 const checkPassword = (password, res) => {
   const result = validatePassword(password);
 
@@ -64,7 +70,11 @@ const checkPassword = (password, res) => {
   return false;
 };
 
+// ======================================
+// EMPLOYEE LOGIN
 // POST /api/employees/login
+// ======================================
+
 exports.loginEmployee = async (req, res, next) => {
   try {
     const employeeId = String(req.body.employeeId || "").trim();
@@ -76,7 +86,9 @@ exports.loginEmployee = async (req, res, next) => {
       });
     }
 
-    const employee = await Employee.findOne(byEmployeeId(employeeId));
+    const employee = await Employee.findOne(
+      byEmployeeId(employeeId)
+    );
 
     if (!employee) {
       logger.warn("Login failed", {
@@ -203,8 +215,13 @@ exports.loginEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// EMPLOYEE EMAIL REGISTRATION
 // POST /api/employees/register
-// Employee submits email only. No Employee account is created here.
+// Employee submits ONLY email.
+// No Employee account is created here.
+// ======================================
+
 exports.registerEmployee = async (req, res, next) => {
   try {
     const email = String(req.body.email || "")
@@ -227,7 +244,6 @@ exports.registerEmployee = async (req, res, next) => {
       });
     }
 
-    // An actual employee account must not register again.
     const existingEmployee = await Employee.exists({ email });
 
     if (existingEmployee) {
@@ -238,8 +254,8 @@ exports.registerEmployee = async (req, res, next) => {
       });
     }
 
-    // Do not create duplicate pending requests.
-    let registrationRequest = await RegistrationRequest.findOne({ email });
+    let registrationRequest =
+      await RegistrationRequest.findOne({ email });
 
     if (registrationRequest?.status === "pending") {
       return res.status(409).json({
@@ -257,11 +273,11 @@ exports.registerEmployee = async (req, res, next) => {
       });
     }
 
-    // Allow a previously rejected email to submit a fresh request.
     if (registrationRequest) {
       registrationRequest.status = "pending";
       registrationRequest.reviewedBy = null;
       registrationRequest.reviewedAt = null;
+
       await registrationRequest.save();
     } else {
       registrationRequest = await RegistrationRequest.create({
@@ -270,23 +286,33 @@ exports.registerEmployee = async (req, res, next) => {
       });
     }
 
-    // Notify all managers.
-    const managers = await Employee.find({
-      accountRole: "manager",
-    })
-      .select("_id name employeeId accountRole")
-      .lean();
+    // Notify managers. A notification failure must not undo
+    // an already-created registration request.
+    try {
+      const managers = await Employee.find({
+        accountRole: "manager",
+      })
+        .select("_id name employeeId accountRole")
+        .lean();
 
-    const io = req.app.get("io");
+      const io = req.app.get("io");
 
-    if (managers.length > 0) {
-      await notifyAllManagers(io, managers, {
-        title: "New employee registration request",
-        message: `${email} has requested a PulseWorks employee account. Review the request and create the employee account if approved.`,
-        type: "employee_registered",
-      });
-    } else {
-      logger.warn("No managers found for registration notification.");
+      if (managers.length > 0) {
+        await notifyAllManagers(io, managers, {
+          title: "New employee registration request",
+          message: `${email} has requested a PulseWorks employee account. Review the request and create the employee account if approved.`,
+          type: "employee_registered",
+        });
+      } else {
+        logger.warn(
+          "No managers found for registration notification."
+        );
+      }
+    } catch (notificationError) {
+      logger.error(
+        "Registration notification failed",
+        notificationError
+      );
     }
 
     logger.info("Registration request submitted", {
@@ -315,7 +341,11 @@ exports.registerEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// EMPLOYEE LOGOUT
 // POST /api/employees/logout
+// ======================================
+
 exports.logoutEmployee = async (req, res, next) => {
   try {
     res.clearCookie("managerToken", cookieOptions);
@@ -336,7 +366,11 @@ exports.logoutEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// CURRENT EMPLOYEE
 // GET /api/employees/me
+// ======================================
+
 exports.getCurrentEmployee = async (req, res, next) => {
   try {
     return res.status(200).json({
@@ -347,7 +381,11 @@ exports.getCurrentEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// GET ALL EMPLOYEES
 // GET /api/employees
+// ======================================
+
 exports.getEmployees = async (req, res, next) => {
   try {
     const employees = await Employee.find({
@@ -362,7 +400,11 @@ exports.getEmployees = async (req, res, next) => {
   }
 };
 
+// ======================================
+// OLD PENDING EMPLOYEE REQUESTS
 // GET /api/employees/pending
+// ======================================
+
 exports.getPendingEmployees = async (req, res, next) => {
   try {
     const employees = await Employee.find({
@@ -377,7 +419,11 @@ exports.getPendingEmployees = async (req, res, next) => {
   }
 };
 
+// ======================================
+// OLD EMPLOYEE APPROVAL
 // PATCH /api/employees/:id/approve
+// ======================================
+
 exports.approveEmployee = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
@@ -410,7 +456,8 @@ exports.approveEmployee = async (req, res, next) => {
 
     if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
       return res.status(400).json({
-        message: "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
+        message:
+          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
       });
     }
 
@@ -460,7 +507,11 @@ exports.approveEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// OLD EMPLOYEE REJECTION
 // PATCH /api/employees/:id/reject
+// ======================================
+
 exports.rejectEmployee = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
@@ -494,7 +545,11 @@ exports.rejectEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// GET EMPLOYEE BY ID
 // GET /api/employees/:id
+// ======================================
+
 exports.getEmployeeById = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
@@ -513,7 +568,12 @@ exports.getEmployeeById = async (req, res, next) => {
   }
 };
 
+// ======================================
+// CREATE EMPLOYEE DIRECTLY
 // POST /api/employees
+// Existing manager functionality preserved.
+// ======================================
+
 exports.createEmployee = async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
@@ -529,7 +589,8 @@ exports.createEmployee = async (req, res, next) => {
 
     if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
       return res.status(400).json({
-        message: "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
+        message:
+          "Employee ID must be 3 to 20 letters, numbers, - or _.",
       });
     }
 
@@ -579,7 +640,193 @@ exports.createEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// GET EMAIL REGISTRATION REQUESTS
+// GET /api/employees/registration-requests
+// ======================================
+
+exports.getRegistrationRequests = async (req, res, next) => {
+  try {
+    const requests = await RegistrationRequest.find({
+      status: "pending",
+    }).sort({ createdAt: 1 });
+
+    return res.status(200).json({
+      success: true,
+      requests,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ======================================
+// APPROVE EMAIL REGISTRATION REQUEST
+// POST /api/employees/registration-requests/:requestId/approve
+// ======================================
+
+exports.approveRegistrationRequest = async (req, res, next) => {
+  try {
+    const request = await RegistrationRequest.findById(
+      req.params.requestId
+    );
+
+    if (!request) {
+      return res.status(404).json({
+        success: false,
+        message: "Registration request not found.",
+      });
+    }
+
+    if (request.status !== "pending") {
+      return res.status(409).json({
+        success: false,
+        message: "This registration request has already been reviewed.",
+      });
+    }
+
+    const name = String(req.body.name || "").trim();
+    const employeeId = String(req.body.employeeId || "").trim();
+    const role = String(req.body.role || "").trim();
+    const password = String(req.body.password || "");
+
+    if (!name || !employeeId || !role || !password) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Enter employee name, Employee ID, role and password.",
+      });
+    }
+
+    if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Employee ID must be 3 to 20 letters, numbers, - or _.",
+      });
+    }
+
+    if (employeeId.toLowerCase().startsWith("manager")) {
+      return res.status(400).json({
+        success: false,
+        message: "This Employee ID is not available.",
+      });
+    }
+
+    if (!checkPassword(password, res)) return;
+
+    const existingEmployee = await Employee.findOne({
+      $or: [
+        byEmployeeId(employeeId),
+        { email: request.email },
+      ],
+    });
+
+    if (existingEmployee) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "This Employee ID or email already belongs to an account.",
+      });
+    }
+
+    const employee = await Employee.create({
+      name,
+      email: request.email,
+      employeeId,
+      role,
+      accountRole: "employee",
+      approvalStatus: "approved",
+      skills: toSkills(req.body.skills),
+      password: await bcrypt.hash(password, 10),
+    });
+
+    request.status = "approved";
+    request.reviewedBy = req.user?._id || null;
+    request.reviewedAt = new Date();
+
+    await request.save();
+
+    logger.info("Email registration approved and employee created", {
+      type: "audit",
+      action: "registration_approved",
+      email: request.email,
+      employeeId,
+      by: req.user?.employeeId,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message:
+        "Registration approved and employee account created successfully.",
+      employee: safeEmployee(employee),
+      request,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "This Employee ID or email already exists.",
+      });
+    }
+
+    next(error);
+  }
+};
+
+// ======================================
+// REJECT EMAIL REGISTRATION REQUEST
+// PATCH /api/employees/registration-requests/:requestId/reject
+// ======================================
+
+exports.rejectRegistrationRequest = async (req, res, next) => {
+  try {
+    const request = await RegistrationRequest.findById(
+      req.params.requestId
+    );
+
+    if (!request) {
+      return res.status(404).json({
+        success: false,
+        message: "Registration request not found.",
+      });
+    }
+
+    if (request.status !== "pending") {
+      return res.status(409).json({
+        success: false,
+        message: "This registration request has already been reviewed.",
+      });
+    }
+
+    request.status = "rejected";
+    request.reviewedBy = req.user?._id || null;
+    request.reviewedAt = new Date();
+
+    await request.save();
+
+    logger.info("Email registration rejected", {
+      type: "audit",
+      action: "registration_rejected",
+      email: request.email,
+      by: req.user?.employeeId,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Registration request rejected successfully.",
+      request,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ======================================
+// UPDATE EMPLOYEE
 // PUT /api/employees/:id
+// ======================================
+
 exports.updateEmployee = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
@@ -653,11 +900,13 @@ exports.updateEmployee = async (req, res, next) => {
 
     if (password !== undefined) {
       const newPassword = String(password);
+
       if (!checkPassword(newPassword, res)) return;
 
       employee.password = await bcrypt.hash(newPassword, 10);
       employee.failedLoginAttempts = 0;
       employee.lockUntil = null;
+
       passwordChanged = true;
     }
 
@@ -687,7 +936,11 @@ exports.updateEmployee = async (req, res, next) => {
   }
 };
 
+// ======================================
+// DELETE EMPLOYEE
 // DELETE /api/employees/:id
+// ======================================
+
 exports.deleteEmployee = async (req, res, next) => {
   try {
     const employee = await Employee.findById(req.params.id);
