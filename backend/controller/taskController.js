@@ -444,9 +444,20 @@ exports.createTask = async (req, res, next) => {
    UPDATE TASK
 ===================================================== */
 
-// PUT /api/tasks/:id
-exports.updateTask = async (req, res, next) => {
+
+
+// PATCH /api/tasks/:id/status
+exports.updateTaskStatus = async (req, res, next) => {
   try {
+    const status = req.body.status;
+
+    if (!MOVABLE.includes(status)) {
+      return res.status(400).json({
+        message:
+          "Employees can start tasks here. Use Submit for Approval to complete work.",
+      });
+    }
+
     const task = await Task.findById(req.params.id);
 
     if (!task) {
@@ -455,188 +466,91 @@ exports.updateTask = async (req, res, next) => {
       });
     }
 
-    const previousAssignee = task.assignedTo
-      ? String(task.assignedTo)
-      : null;
+    const manager = isManager(req.user);
 
-    const previousGroup = task.assignedGroup
-      ? String(task.assignedGroup)
-      : null;
-
-    const previousPerson = previousAssignee
-      ? await loadPerson(previousAssignee)
-      : null;
-
-    const {
-      title,
-      description,
-      priority,
-      dueDate,
-      tags,
-      assignedTo,
-      assignedGroup: requestedGroup,
-    } = req.body;
-
-    if (title !== undefined) {
-      const value = String(title).trim();
-
-      if (value.length < 3) {
-        return res.status(400).json({
-          message: "Task title must contain at least 3 characters.",
-        });
-      }
-
-      task.title = value;
-    }
-
-    if (description !== undefined) {
-      task.description = String(description).trim();
-    }
-
-    if (
-      priority !== undefined &&
-      PRIORITIES.includes(priority)
-    ) {
-      task.priority = priority;
-    }
-
-    if (dueDate !== undefined) {
-      task.dueDate = String(dueDate);
-    }
-
-    if (tags !== undefined) {
-      task.tags = cleanTags(tags);
-    }
-
-    let assignee = null;
-
-    if (assignedTo !== undefined) {
-      if (assignedTo) {
-        assignee = await findEmployee(assignedTo);
-
-        if (!assignee) {
-          return res.status(400).json({
-            message: "Selected employee not found.",
-          });
-        }
-
-        task.assignedTo = assignee._id;
-      } else {
-        task.assignedTo = null;
-      }
-    }
-
-    if (requestedGroup !== undefined) {
-      if (requestedGroup) {
-        if (!mongoose.isValidObjectId(requestedGroup)) {
-          return res.status(400).json({
-            message: "Invalid team ID.",
-          });
-        }
-
-        const group = await TaskGroup.findById(requestedGroup);
-
-        if (!group) {
-          return res.status(404).json({
-            message: "Selected team not found.",
-          });
-        }
-
-        task.assignedGroup = group._id;
-      } else {
-        task.assignedGroup = null;
-      }
-    }
-
-    // Validate that an individual assignee belongs to the team.
-    if (task.assignedGroup && task.assignedTo) {
-      const group = await TaskGroup.findById(
-        task.assignedGroup
-      ).select("members");
-
-      const isMember = group?.members.some(
-        (member) => sameId(member, task.assignedTo)
+    if (!manager) {
+      const allowed = await canWorkOnTask(
+        task,
+        getUserId(req.user)
       );
 
-      if (!isMember) {
+      if (!allowed) {
+        return res.status(403).json({
+          message:
+            "You can only update your own tasks or shared team tasks.",
+        });
+      }
+
+      if (
+        task.status !== "todo" ||
+        status !== "inprogress"
+      ) {
         return res.status(400).json({
-          message: "The selected employee is not a member of this team.",
+          message:
+            "You can only start a To-Do task. Submit completed work for approval.",
         });
       }
     }
+
+    if (task.status === status) {
+      return res.json({
+        task: serializeTask(task),
+      });
+    }
+
+    task.status = status;
+    task.completedAt = null;
 
     await task.save();
 
-    const io = getIo(req);
-
-    const current = task.assignedTo
-      ? assignee || (await loadPerson(task.assignedTo))
-      : null;
-
-    const nextAssignee = task.assignedTo
-      ? String(task.assignedTo)
-      : null;
-
-    const nextGroup = task.assignedGroup
-      ? String(task.assignedGroup)
-      : null;
-
-    const reassigned = previousAssignee !== nextAssignee;
-    const groupChanged = previousGroup !== nextGroup;
-
-    if (reassigned && previousPerson) {
-      io?.to(`employee:${previousPerson.employeeId}`).emit(
-        "task:deleted",
-        { id: String(task._id) }
-      );
-    }
-
-    emitTask(io, "task:updated", task, current);
-
-    logger.info("Task updated", {
+    logger.info("Task status changed", {
       type: "audit",
-      action: "task_update",
+      action: "task_status",
       taskId: String(task._id),
-      reassigned,
-      groupChanged,
+      status,
       by: req.user.employeeId,
     });
 
+    const io = getIo(req);
+
+    const assignee = task.assignedTo
+      ? await loadPerson(task.assignedTo)
+      : null;
+
+    emitTask(io, "task:updated", task, assignee);
+
     res.json({
-      message: "Task updated.",
       task: serializeTask(task),
     });
 
-    if (reassigned && current) {
-      emitTaken(io, task);
-
-      safely(() =>
-        sendNotification(io, current, {
-          title: "Task assigned to you",
-          message: `${req.user.name} assigned you "${task.title}"`,
-          type: "task_assigned",
-          relatedTask: task._id,
-        })
-      );
-    }
-
-    if (groupChanged && task.assignedGroup) {
-      safely(async () => {
+    safely(async () => {
+      if (!manager && status === "inprogress") {
         await createTeamActivity(
           task,
           getUserId(req.user),
-          "project_updated",
-          `${req.user.name} updated the team assignment for "${task.title}".`
+          "task_started",
+          `${req.user.name} started working on "${task.title}".`
         );
 
-        await notifyGroupMembers(io, task.assignedGroup, {
-          title: "Team task updated",
-          message: `"${task.title}" was assigned to your team.`,
-          type: "task_assigned",
+        if (task.assignedGroup) {
+          await notifyGroupMembers(io, task.assignedGroup, {
+            title: "Team member started a task",
+            message: `${req.user.name} started working on "${task.title}".`,
+            type: "task_status",
+            relatedTask: task._id,
+          });
+        }
+
+        const managers = await loadManagers();
+
+        await notifyAllManagers(io, managers, {
+          title: "Task started",
+          message: `${req.user.name} moved "${task.title}" to ${STATUS_LABEL[status]}`,
+          type: "task_status",
           relatedTask: task._id,
         });
-      });
-    }
+      }
+    });
   } catch (error) {
     next(error);
   }
