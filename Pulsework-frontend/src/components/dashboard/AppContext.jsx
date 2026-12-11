@@ -200,54 +200,7 @@ export function AppProvider({ children }) {
   });
 
   const [authLoading, setAuthLoading] = useState(true);
-
-  /* ---------- activity storage ---------- */
-
-  useEffect(() => {
-    write(localStorage, ACT_KEY, allActivity);
-  }, [allActivity]);
-  /* ---------- always start from login on app launch ---------- */
-
-  useEffect(() => {
-    let active = true;
-
-    const startFreshSession = async () => {
-      try {
-        await api.post("/employees/logout");
-      } catch (error) {
-        console.error(
-          "Previous session cleanup:",
-          error.response?.data?.message || error.message
-        );
-      } finally {
-        sessionStorage.removeItem(TOKEN_KEY);
-
-        if (!active) return;
-
-        setSession({
-          role: null,
-          meId: null,
-        });
-
-        setAllEmployees([]);
-        setAllTasks([]);
-        setTaskGroups([]);
-        setGroupProjects([]);
-        setProjectEmployees([]);
-
-        setAuthLoading(false);
-        setEmployeesLoading(false);
-      }
-    };
-
-    startFreshSession();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  /* ---------- current logged-in user ---------- */
+    /* ---------- current logged-in user ---------- */
 
   const rawMe =
     allEmployees.find(
@@ -255,12 +208,9 @@ export function AppProvider({ children }) {
     ) || null;
 
   const role =
-    session.role === "manager" &&
-    rawMe?.accountRole === "manager"
+    session.role === "manager"
       ? "manager"
-      : session.role === "employee" &&
-          rawMe &&
-          rawMe.accountRole !== "manager"
+      : session.role === "employee" && rawMe
         ? "employee"
         : null;
 
@@ -269,96 +219,122 @@ export function AppProvider({ children }) {
   /* ---------- load employees ---------- */
 
   const loadEmployees = useCallback(async () => {
-    if (!session.meId || !session.role) return;
+    if (!session.meId || !session.role) return [];
 
     setEmployeesLoading(true);
 
     try {
-      let employeeList = [];
+      let response;
 
       if (session.role === "manager") {
-        const response = await api.get("/employees");
+        response = await api.get("/employees");
 
-        employeeList =
+        const list =
           response.data.employees || response.data;
-      } else {
-        const response = await api.get(
-          `/employees/${session.meId}`
-        );
 
-        const employee =
-          response.data.employee || response.data;
+        const formatted = (
+          Array.isArray(list) ? list : []
+        ).map(formatEmployee);
 
-        employeeList = [employee];
+        setAllEmployees(formatted);
+        setEmployeesError("");
+
+        return formatted;
       }
 
-      setAllEmployees(
-        (Array.isArray(employeeList) ? employeeList : []).map(
-          formatEmployee
-        )
+      response = await api.get(
+        `/employees/${encodeURIComponent(session.meId)}`
       );
 
+      const employeeData =
+        response.data.employee || response.data;
+
+      const formatted = employeeData
+        ? [formatEmployee(employeeData)]
+        : [];
+
+      setAllEmployees(formatted);
       setEmployeesError("");
+
+      return formatted;
     } catch (error) {
       setEmployeesError(
         apiMessage(error, "Unable to load employees.")
       );
+
+      return [];
     } finally {
       setEmployeesLoading(false);
     }
-  }, [session.role, session.meId]);
+  }, [session.meId, session.role]);
 
   /* ---------- load tasks ---------- */
 
   const loadTasks = useCallback(async () => {
-    if (!session.meId || !session.role) return;
+    if (!session.meId || !session.role) return [];
 
     setTasksLoading(true);
 
     try {
       const response = await api.get("/tasks");
 
-      const taskList =
-        response.data.tasks ||
-        (Array.isArray(response.data) ? response.data : []);
+      const list =
+        response.data.tasks || response.data;
 
-      setAllTasks(taskList.map(formatTask));
+      const formatted = (
+        Array.isArray(list) ? list : []
+      ).map(formatTask);
+
+      setAllTasks(formatted);
       setTasksError("");
+
+      return formatted;
     } catch (error) {
       setTasksError(
         apiMessage(error, "Unable to load tasks.")
       );
+
+      return [];
     } finally {
       setTasksLoading(false);
     }
-  }, [session.role, session.meId]);
+  }, [session.meId, session.role]);
 
   /* ---------- load task groups ---------- */
 
   const loadTaskGroups = useCallback(async () => {
-    if (!session.meId || !session.role) return;
+    if (!session.meId || !session.role) return [];
 
     setGroupsLoading(true);
 
     try {
       const response = await api.get("/task-groups");
 
-      const groups =
+      const list =
         response.data.groups ||
-        (Array.isArray(response.data) ? response.data : []);
+        response.data.taskGroups ||
+        response.data;
 
-      setTaskGroups(groups.map(formatGroup));
+      const formatted = (
+        Array.isArray(list) ? list : []
+      ).map(formatGroup);
+
+      setTaskGroups(formatted);
       setGroupsError("");
+
+      return formatted;
     } catch (error) {
       setGroupsError(
         apiMessage(error, "Unable to load task groups.")
       );
+
+      return [];
     } finally {
       setGroupsLoading(false);
     }
-  }, [session.role, session.meId]);
+  }, [session.meId, session.role]);
 
-  /* ---------- create task group ---------- */
+  /* ---------- create task group: manager only ---------- */
 
   const createTaskGroup = async (data) => {
     if (role !== "manager") {
@@ -373,15 +349,16 @@ export function AppProvider({ children }) {
     const memberIds = [
       ...new Set(
         (Array.isArray(data?.memberIds) ? data.memberIds : [])
+          .map(getId)
           .filter(Boolean)
-          .map((id) => String(id).trim())
+          .map(String)
       ),
     ];
 
     if (!name) {
       return {
         success: false,
-        message: "Enter a group name.",
+        message: "Enter a task group name.",
       };
     }
 
@@ -392,29 +369,17 @@ export function AppProvider({ children }) {
       };
     }
 
-    const validEmployeeIds = allEmployees
-      .filter((employee) => employee.accountRole !== "manager")
-      .map((employee) => String(employee.id));
-
-    const invalidIds = memberIds.filter(
-      (id) => !validEmployeeIds.includes(id)
-    );
-
-    if (invalidIds.length > 0) {
-      return {
-        success: false,
-        message:
-          "Some selected employees could not be identified. Refresh and select again.",
-      };
-    }
-
     try {
       const response = await api.post("/task-groups", {
         name,
         memberIds,
       });
 
-      const groupData = response.data.group || response.data;
+      const groupData =
+        response.data.group ||
+        response.data.taskGroup ||
+        response.data;
+
       const savedGroup = formatGroup(groupData);
 
       setTaskGroups((previous) => [
@@ -423,6 +388,8 @@ export function AppProvider({ children }) {
           (group) => String(group.id) !== String(savedGroup.id)
         ),
       ]);
+
+      setGroupsError("");
 
       return {
         success: true,
@@ -439,6 +406,55 @@ export function AppProvider({ children }) {
       };
     }
   };
+
+  /* ---------- activity storage ---------- */
+
+  useEffect(() => {
+    write(localStorage, ACT_KEY, allActivity);
+  }, [allActivity]);
+  
+  /* ---------- always start from login on app launch ---------- */
+
+  useEffect(() => {
+    let active = true;
+
+    const startFreshSession = async () => {
+      try {
+        await api.post("/employees/logout");
+      } catch (error) {
+        console.error(
+          "Previous session cleanup:",
+          error.response?.data?.message || error.message
+        );
+      } finally {
+        sessionStorage.removeItem(TOKEN_KEY);
+
+        // Do not use return inside finally.
+        if (active) {
+          setSession({
+            role: null,
+            meId: null,
+          });
+
+          setAllEmployees([]);
+          setAllTasks([]);
+          setTaskGroups([]);
+          setGroupProjects([]);
+          setProjectEmployees([]);
+
+          setAuthLoading(false);
+          setEmployeesLoading(false);
+        }
+      }
+    };
+
+    startFreshSession();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
 
   /* ---------- load group projects ---------- */
 
