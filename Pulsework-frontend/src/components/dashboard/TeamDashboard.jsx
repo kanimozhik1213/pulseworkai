@@ -20,6 +20,7 @@ import {
 import { useApp } from "./AppContext";
 import api from "../../config/api";
 
+// GET PROJECT FROM API RESPONSE
 function getProjectFromResponse(data) {
   return (
     data?.project ||
@@ -30,12 +31,24 @@ function getProjectFromResponse(data) {
   );
 }
 
+// GET PROJECT LIST FROM API RESPONSE
 function getProjectsFromResponse(data) {
   if (Array.isArray(data)) return data;
   if (Array.isArray(data?.projects)) return data.projects;
   if (Array.isArray(data?.data?.projects)) return data.data.projects;
   if (Array.isArray(data?.data)) return data.data;
   return [];
+}
+
+// GET ID FROM STRING OR OBJECT
+function getId(value) {
+  if (!value) return "";
+
+  if (typeof value === "object") {
+    return String(value._id || value.id || "");
+  }
+
+  return String(value);
 }
 
 const TASK_STATUSES = [
@@ -104,22 +117,26 @@ function TeamDashboardContent({ group, onBack }) {
     assignedTo: [],
   });
 
-  // Project report state
+  // PROJECT REPORT STATE
   const [reports, setReports] = useState([]);
   const [loadingReports, setLoadingReports] = useState(false);
   const [uploadingReport, setUploadingReport] = useState(false);
   const [selectedReport, setSelectedReport] = useState(null);
   const [reportFile, setReportFile] = useState(null);
 
-  // AI assistant state
+  // AI ASSISTANT STATE
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [askingAI, setAskingAI] = useState(false);
 
-  const isManager = role === "manager";
+  const isManager = String(role || "").toLowerCase() === "manager";
   const myId = String(me?._id || me?.id || "");
 
+  // =====================================================
   // LOAD PROJECT
+  // FIX: RESOLVE THE ACTUAL MONGODB PROJECT ID
+  // =====================================================
+
   useEffect(() => {
     let cancelled = false;
 
@@ -135,79 +152,201 @@ function TeamDashboardContent({ group, onBack }) {
       setResolvedProjectId("");
 
       try {
-        const listResponse = await api.get("/projects");
-        const projects = getProjectsFromResponse(listResponse.data);
+        const incomingId = getId(
+          group.projectId ||
+          group.project?._id ||
+          group.project?.id ||
+          group._id ||
+          group.id
+        );
 
-        if (!projects.length) {
-          throw new Error("No projects were returned by the backend.");
-        }
+        const linkedTaskGroupId = getId(
+          group.taskGroupId ||
+          group.taskGroup?._id ||
+          group.taskGroup?.id
+        );
 
-        let matchedProject = projects.find((project) => {
-          const id = String(project._id || project.id || "");
-          return id && id === String(initialGroupId);
-        });
+        let project = null;
+        let actualProjectId = "";
 
-        if (!matchedProject && group.name) {
-          const projectName = String(group.name).trim().toLowerCase();
+        // STEP 1: TRY THE INCOMING ID DIRECTLY
+        if (/^[a-f\d]{24}$/i.test(incomingId)) {
+          try {
+            const directResponse = await api.get(
+              `/projects/${encodeURIComponent(incomingId)}`
+            );
 
-          const matchingProjects = projects.filter(
-            (project) =>
-              String(project.name || "").trim().toLowerCase() === projectName
-          );
+            const directProject = getProjectFromResponse(
+              directResponse.data
+            );
 
-          if (matchingProjects.length === 1) {
-            matchedProject = matchingProjects[0];
-          } else if (matchingProjects.length > 1) {
-            throw new Error("Multiple projects have the same name.");
+            const directId = getId(
+              directProject?._id || directProject?.id
+            );
+
+            if (directProject && directId) {
+              project = directProject;
+              actualProjectId = directId;
+            }
+          } catch (directError) {
+            console.warn(
+              "Direct project lookup failed. Trying project list.",
+              directError
+            );
           }
         }
 
-        if (!matchedProject && projects.length === 1) {
-          matchedProject = projects[0];
+        // STEP 2: SEARCH THE PROJECT LIST
+        if (!project) {
+          const listResponse = await api.get("/projects");
+
+          const projects = getProjectsFromResponse(
+            listResponse.data
+          );
+
+          if (!projects.length) {
+            throw new Error(
+              "No projects were returned by the backend."
+            );
+          }
+
+          // Match using project ID.
+          let matchedProject = projects.find((item) => {
+            const projectId = getId(item._id || item.id);
+
+            return (
+              projectId &&
+              incomingId &&
+              projectId === incomingId
+            );
+          });
+
+          // Match using linked project ID.
+          if (!matchedProject && group.projectId) {
+            const linkedProjectId = getId(
+              group.projectId ||
+              group.project?._id ||
+              group.project?.id
+            );
+
+            matchedProject = projects.find((item) => {
+              return (
+                getId(item._id || item.id) === linkedProjectId
+              );
+            });
+          }
+
+          // Match using task group ID if the backend provides it.
+          if (!matchedProject && linkedTaskGroupId) {
+            matchedProject = projects.find((item) => {
+              const projectTaskGroupId = getId(
+                item.taskGroupId ||
+                item.taskGroup?._id ||
+                item.taskGroup?.id
+              );
+
+              return projectTaskGroupId === linkedTaskGroupId;
+            });
+          }
+
+          // Match using the unique project name.
+          if (!matchedProject && group.name) {
+            const projectName = String(group.name)
+              .trim()
+              .toLowerCase();
+
+            const matchingProjects = projects.filter((item) => {
+              return (
+                String(item.name || "")
+                  .trim()
+                  .toLowerCase() === projectName
+              );
+            });
+
+            if (matchingProjects.length === 1) {
+              matchedProject = matchingProjects[0];
+            } else if (matchingProjects.length > 1) {
+              throw new Error(
+                "Multiple projects have the same name. Please check the project ID."
+              );
+            }
+          }
+
+          if (!matchedProject) {
+            console.error("Selected group:", group);
+            console.error("Projects from backend:", projects);
+
+            throw new Error(
+              "Project not found. Unable to identify the correct project."
+            );
+          }
+
+          actualProjectId = getId(
+            matchedProject._id || matchedProject.id
+          );
+
+          if (!actualProjectId) {
+            throw new Error(
+              "The matched project does not have a valid MongoDB ID."
+            );
+          }
+
+          // FETCH COMPLETE PROJECT DETAILS
+          const detailsResponse = await api.get(
+            `/projects/${encodeURIComponent(actualProjectId)}`
+          );
+
+          project = getProjectFromResponse(
+            detailsResponse.data
+          );
         }
 
-        if (!matchedProject) {
-          throw new Error("Could not identify the correct project.");
+        if (!project) {
+          throw new Error(
+            "The backend did not return valid project details."
+          );
         }
 
-        const actualProjectId = String(
-          matchedProject._id || matchedProject.id || ""
-        );
+        actualProjectId = getId(
+          project._id || project.id
+        ) || actualProjectId;
 
         if (!actualProjectId) {
-          throw new Error("The project does not contain a valid MongoDB ID.");
+          throw new Error(
+            "The project MongoDB ID is missing."
+          );
         }
 
-        const response = await api.get(
-          `/projects/${encodeURIComponent(actualProjectId)}`
+        if (cancelled) return;
+
+        setResolvedProjectId(actualProjectId);
+        setProjectData(project);
+
+        setMilestones(
+          Array.isArray(project.milestones)
+            ? project.milestones
+            : []
         );
 
-        const project = getProjectFromResponse(response.data);
-
-        if (!project || !(project._id || project.id)) {
-          throw new Error("The backend did not return valid project details.");
-        }
-
-        if (!cancelled) {
-          setResolvedProjectId(actualProjectId);
-          setProjectData(project);
-          setMilestones(
-            Array.isArray(project.milestones) ? project.milestones : []
-          );
-          setTeamTasks(
-            Array.isArray(project.teamTasks) ? project.teamTasks : []
-          );
-        }
+        setTeamTasks(
+          Array.isArray(project.teamTasks)
+            ? project.teamTasks
+            : []
+        );
       } catch (err) {
         if (!cancelled) {
+          console.error("Project loading error:", err);
+
           setError(
             err.response?.data?.message ||
-              err.message ||
-              "Unable to load this project."
+            err.message ||
+            "Unable to load this project."
           );
         }
       } finally {
-        if (!cancelled) setLoadingProject(false);
+        if (!cancelled) {
+          setLoadingProject(false);
+        }
       }
     };
 
@@ -216,9 +355,18 @@ function TeamDashboardContent({ group, onBack }) {
     return () => {
       cancelled = true;
     };
-  }, [group, initialGroupId, group?.name, group?.type]);
+  }, [
+    initialGroupId,
+    group?.projectId,
+    group?.taskGroupId,
+    group?.name,
+    group?.type,
+  ]);
 
+  // =====================================================
   // LOAD PROJECT REPORTS
+  // =====================================================
+
   const loadReports = async () => {
     if (!resolvedProjectId) return;
 
@@ -238,70 +386,79 @@ function TeamDashboardContent({ group, onBack }) {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-          "Unable to load project reports."
+        "Unable to load project reports."
       );
     } finally {
       setLoadingReports(false);
     }
   };
 
+  // AUTOMATICALLY LOAD REPORTS WHEN PROJECT IS READY
   useEffect(() => {
-  if (!resolvedProjectId) return;
+    if (!resolvedProjectId) return;
 
-  let cancelled = false;
+    let cancelled = false;
 
-  const fetchReports = async () => {
-    try {
-      setLoadingReports(true);
+    const fetchReports = async () => {
+      try {
+        setLoadingReports(true);
 
-      const response = await api.get(
-        `/project-reports/${encodeURIComponent(resolvedProjectId)}`
-      );
+        const response = await api.get(
+          `/project-reports/${encodeURIComponent(resolvedProjectId)}`
+        );
 
-      if (cancelled) return;
+        if (cancelled) return;
 
-      const data = response.data;
-      setReports(data.reports || data.files || []);
-    } catch (error) {
-      if (cancelled) return;
+        const files =
+          response.data?.reports ||
+          response.data?.files ||
+          [];
 
-      console.error("Failed to load project reports:", error);
-      setReports([]);
-    } finally {
-      if (!cancelled) {
-        setLoadingReports(false);
+        setReports(Array.isArray(files) ? files : []);
+      } catch (err) {
+        if (cancelled) return;
+
+        console.error("Failed to load project reports:", err);
+        setReports([]);
+      } finally {
+        if (!cancelled) {
+          setLoadingReports(false);
+        }
       }
-    }
-  };
+    };
 
-  fetchReports();
+    fetchReports();
 
-  return () => {
-    cancelled = true;
-  };
-}, [resolvedProjectId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedProjectId]);
 
   if (!group) return null;
 
   const currentProject = projectData || group;
 
+  // =====================================================
+  // TEAM MEMBERS
+  // =====================================================
+
   const members = (currentProject.members || [])
     .map((member) => {
-      const id = String(
-        typeof member === "object"
-          ? member._id || member.id
-          : member
-      );
+      const id = getId(member);
 
       return (
         employees.find(
-          (employee) => String(employee._id || employee.id) === id
+          (employee) =>
+            String(employee._id || employee.id) === id
         ) || (typeof member === "object" ? member : null)
       );
     })
     .filter(Boolean);
 
+  // =====================================================
   // TASK PROGRESS
+  // =====================================================
+
   const completedTasks = teamTasks.filter(
     (task) => normalizeStatus(task.status) === "done"
   ).length;
@@ -340,13 +497,18 @@ function TeamDashboardContent({ group, onBack }) {
       return {
         ...previous,
         assignedTo: exists
-          ? previous.assignedTo.filter((id) => id !== employeeId)
+          ? previous.assignedTo.filter(
+              (id) => id !== employeeId
+            )
           : [...previous.assignedTo, employeeId],
       };
     });
   };
 
+  // =====================================================
   // REFRESH PROJECT
+  // =====================================================
+
   const refreshProject = async () => {
     if (!resolvedProjectId) {
       throw new Error("The confirmed project ID is missing.");
@@ -358,30 +520,55 @@ function TeamDashboardContent({ group, onBack }) {
 
     const project = getProjectFromResponse(response.data);
 
-    if (!project || !(project._id || project.id)) {
-      throw new Error("Unable to retrieve the updated project.");
+    if (!project || !getId(project._id || project.id)) {
+      throw new Error(
+        "Unable to retrieve the updated project."
+      );
     }
 
     setProjectData(project);
+
     setMilestones(
-      Array.isArray(project.milestones) ? project.milestones : []
+      Array.isArray(project.milestones)
+        ? project.milestones
+        : []
     );
+
     setTeamTasks(
-      Array.isArray(project.teamTasks) ? project.teamTasks : []
+      Array.isArray(project.teamTasks)
+        ? project.teamTasks
+        : []
     );
 
     return project;
   };
 
-  // CREATE TASK
+  // =====================================================
+  // CREATE TEAM TASK
+  // =====================================================
+
   const createTeamTask = async (event) => {
     event.preventDefault();
 
     setError("");
     setSuccess("");
 
+    if (!isManager) {
+      setError(
+        "Only the manager can create team tasks."
+      );
+      return;
+    }
+
+    if (loadingProject) {
+      setError("Please wait until the project finishes loading.");
+      return;
+    }
+
     if (!resolvedProjectId) {
-      setError("The correct project ID is not available yet.");
+      setError(
+        "The correct project ID is not available. Please refresh the page."
+      );
       return;
     }
 
@@ -391,22 +578,31 @@ function TeamDashboardContent({ group, onBack }) {
     }
 
     if (!taskForm.assignedTo.length) {
-      setError("Please assign this task to at least one team member.");
+      setError(
+        "Please assign this task to at least one team member."
+      );
       return;
     }
 
     setSavingTask(true);
 
     try {
-      await api.post(
+      const payload = {
+        title: taskForm.title.trim(),
+        description: taskForm.description.trim(),
+        priority: taskForm.priority,
+        dueDate: taskForm.dueDate || null,
+        assignedTo: taskForm.assignedTo,
+      };
+
+      const response = await api.post(
         `/projects/${encodeURIComponent(resolvedProjectId)}/tasks`,
-        {
-          title: taskForm.title.trim(),
-          description: taskForm.description.trim(),
-          priority: taskForm.priority,
-          dueDate: taskForm.dueDate || null,
-          assignedTo: taskForm.assignedTo,
-        }
+        payload
+      );
+
+      console.log(
+        "Team task creation response:",
+        response.data
       );
 
       await refreshProject();
@@ -420,19 +616,27 @@ function TeamDashboardContent({ group, onBack }) {
       });
 
       setShowTaskForm(false);
-      setSuccess("Team task created and assigned successfully.");
+
+      setSuccess(
+        "Team task created and assigned successfully."
+      );
     } catch (err) {
+      console.error("Team task creation error:", err);
+
       setError(
         err.response?.data?.message ||
-          err.message ||
-          "Unable to create team task."
+        err.message ||
+        "Unable to create team task."
       );
     } finally {
       setSavingTask(false);
     }
   };
 
+  // =====================================================
   // UPDATE TASK STATUS
+  // =====================================================
+
   const updateTaskStatus = async (task, status) => {
     const taskId = task._id || task.id;
 
@@ -452,19 +656,23 @@ function TeamDashboardContent({ group, onBack }) {
       );
 
       await refreshProject();
+
       setSuccess("Task status updated successfully.");
     } catch (err) {
       setError(
         err.response?.data?.message ||
-          err.message ||
-          "Unable to update task status."
+        err.message ||
+        "Unable to update task status."
       );
     } finally {
       setBusyId("");
     }
   };
 
+  // =====================================================
   // UPDATE MILESTONE
+  // =====================================================
+
   const toggleMilestone = async (milestone) => {
     if (isManager) return;
 
@@ -485,29 +693,31 @@ function TeamDashboardContent({ group, onBack }) {
       );
 
       await refreshProject();
+
       setSuccess("Milestone progress updated.");
     } catch (err) {
       setError(
         err.response?.data?.message ||
-          err.message ||
-          "Unable to update milestone."
+        err.message ||
+        "Unable to update milestone."
       );
     } finally {
       setBusyId("");
     }
   };
 
+  // =====================================================
+  // GET ASSIGNEE NAMES
+  // =====================================================
+
   const getAssigneeNames = (task) => {
     return (task.assignedTo || [])
       .map((person) => {
-        const id = String(
-          typeof person === "object"
-            ? person._id || person.id
-            : person
-        );
+        const id = getId(person);
 
         const found = members.find(
-          (member) => String(member._id || member.id) === id
+          (member) =>
+            String(member._id || member.id) === id
         );
 
         return (
@@ -519,29 +729,31 @@ function TeamDashboardContent({ group, onBack }) {
       .join(", ");
   };
 
+  // =====================================================
+  // CHECK WHETHER CURRENT EMPLOYEE CAN UPDATE TASK
+  // =====================================================
+
   const canUpdateTask = (task) => {
     if (isManager) return false;
 
     return (task.assignedTo || []).some((person) => {
-      const id = String(
-        typeof person === "object"
-          ? person._id || person.id
-          : person
-      );
-
-      return id === myId;
+      return getId(person) === myId;
     });
   };
 
+  // =====================================================
   // UPLOAD PROJECT REPORT
+  // =====================================================
+
   const uploadProjectReport = async (event) => {
     event.preventDefault();
 
     setError("");
     setSuccess("");
 
-    // Read the actual file directly from the input as a fallback.
-    const fileInput = event.currentTarget.elements.namedItem("reportFile");
+    const fileInput =
+      event.currentTarget.elements.namedItem("reportFile");
+
     const actualFile = fileInput?.files?.[0] || reportFile;
 
     if (!actualFile) {
@@ -550,20 +762,39 @@ function TeamDashboardContent({ group, onBack }) {
     }
 
     if (!resolvedProjectId) {
-      setError("Project ID is not available. Please wait for the project to load.");
+      setError(
+        "Project ID is not available. Please wait for the project to load."
+      );
       return;
     }
 
-    const allowedExtensions = [".pdf", ".doc", ".docx", ".txt"];
+    const allowedExtensions = [
+      ".pdf",
+      ".doc",
+      ".docx",
+      ".txt",
+    ];
+
     const fileName = actualFile.name.toLowerCase();
 
-    if (!allowedExtensions.some((extension) => fileName.endsWith(extension))) {
-      setError("Please upload a PDF, DOC, DOCX or TXT file.");
+    if (
+      !allowedExtensions.some((extension) =>
+        fileName.endsWith(extension)
+      )
+    ) {
+      setError(
+        "Please upload a PDF, DOC, DOCX or TXT file."
+      );
       return;
     }
 
     const formData = new FormData();
-    formData.append("file", actualFile, actualFile.name);
+
+    formData.append(
+      "file",
+      actualFile,
+      actualFile.name
+    );
 
     setUploadingReport(true);
 
@@ -579,29 +810,39 @@ function TeamDashboardContent({ group, onBack }) {
       );
 
       setReportFile(null);
-      fileInput.value = "";
+
+      if (fileInput) {
+        fileInput.value = "";
+      }
 
       await loadReports();
 
-      setSuccess("Project report uploaded successfully.");
+      setSuccess(
+        "Project report uploaded successfully."
+      );
     } catch (err) {
       console.error("Project report upload error:", err);
 
       setError(
         err.response?.data?.message ||
-          "Unable to upload the report. Please check the backend."
+        "Unable to upload the report. Please check the backend."
       );
     } finally {
       setUploadingReport(false);
     }
   };
 
+  // =====================================================
   // ASK REPORT AI
+  // =====================================================
+
   const askReportAI = async (event) => {
     event.preventDefault();
 
     if (!selectedReport || !question.trim()) {
-      setError("Select a report and enter your question.");
+      setError(
+        "Select a report and enter your question."
+      );
       return;
     }
 
@@ -620,20 +861,23 @@ function TeamDashboardContent({ group, onBack }) {
 
       setAnswer(
         response.data?.answer ||
-          response.data?.message ||
-          "The AI did not return an answer."
+        response.data?.message ||
+        "The AI did not return an answer."
       );
     } catch (err) {
       setError(
         err.response?.data?.message ||
-          "Unable to get an AI answer."
+        "Unable to get an AI answer."
       );
     } finally {
       setAskingAI(false);
     }
   };
 
+  // =====================================================
   // TASK STATUS CARD
+  // =====================================================
+
   const renderTaskStatusCard = (title, tasks, icon, color) => (
     <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
       <div className="flex items-center justify-between gap-2">
@@ -647,7 +891,10 @@ function TeamDashboardContent({ group, onBack }) {
     </div>
   );
 
+  // =====================================================
   // TASK LIST FOR MY PROGRESS
+  // =====================================================
+
   const renderProgressTasks = (tasks, title, emptyText) => (
     <div className="space-y-3">
       <h3 className="font-semibold">{title}</h3>
@@ -668,17 +915,27 @@ function TeamDashboardContent({ group, onBack }) {
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="font-semibold">{task.title}</p>
-                  <p className="d-muted mt-1 text-sm">
-                    {task.description || "No description provided."}
+                  <p className="font-semibold">
+                    {task.title}
                   </p>
+
+                  <p className="d-muted mt-1 text-sm">
+                    {task.description ||
+                      "No description provided."}
+                  </p>
+
                   <p className="d-muted mt-2 text-xs">
-                    Assigned: {getAssigneeNames(task) || "Not assigned"}
+                    Assigned:{" "}
+                    {getAssigneeNames(task) || "Not assigned"}
                   </p>
                 </div>
 
                 <span className="d-tag">
-                  {TASK_STATUSES.find((item) => item.value === status)?.label}
+                  {
+                    TASK_STATUSES.find(
+                      (item) => item.value === status
+                    )?.label
+                  }
                 </span>
               </div>
             </div>
@@ -688,9 +945,16 @@ function TeamDashboardContent({ group, onBack }) {
     </div>
   );
 
+  // =====================================================
+  // USER INTERFACE
+  // =====================================================
+
   return (
     <div className="space-y-6">
-      <button onClick={onBack} className="d-btn-ghost">
+      <button
+        onClick={onBack}
+        className="d-btn-ghost"
+      >
         <ArrowLeft size={16} />
         Back to Group Projects
       </button>
@@ -721,6 +985,7 @@ function TeamDashboardContent({ group, onBack }) {
         <div className="mt-7 grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl bg-white/5 p-5">
             <p className="d-muted text-sm">Team Members</p>
+
             <p className="serif mt-2 text-4xl font-semibold">
               {members.length}
             </p>
@@ -728,6 +993,7 @@ function TeamDashboardContent({ group, onBack }) {
 
           <div className="rounded-2xl bg-white/5 p-5">
             <p className="d-muted text-sm">Team Tasks</p>
+
             <p className="serif mt-2 text-4xl font-semibold">
               {teamTasks.length}
             </p>
@@ -735,6 +1001,7 @@ function TeamDashboardContent({ group, onBack }) {
 
           <div className="rounded-2xl bg-white/5 p-5">
             <p className="d-muted text-sm">Progress</p>
+
             <p className="serif mt-2 text-4xl font-semibold">
               {progress}%
             </p>
@@ -743,7 +1010,10 @@ function TeamDashboardContent({ group, onBack }) {
 
         <div className="mt-6">
           <div className="mb-2 flex justify-between text-sm">
-            <span className="d-muted">Project completion</span>
+            <span className="d-muted">
+              Project completion
+            </span>
+
             <span>{progress}%</span>
           </div>
 
@@ -759,8 +1029,14 @@ function TeamDashboardContent({ group, onBack }) {
       {/* TEAM MEMBERS */}
       <section className="d-panel p-6">
         <div className="mb-5 flex items-center gap-2">
-          <Users size={20} className="text-[#f3b7d3]" />
-          <h2 className="serif text-2xl font-semibold">Team Members</h2>
+          <Users
+            size={20}
+            className="text-[#f3b7d3]"
+          />
+
+          <h2 className="serif text-2xl font-semibold">
+            Team Members
+          </h2>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -769,10 +1045,14 @@ function TeamDashboardContent({ group, onBack }) {
               key={member._id || member.id}
               className="rounded-2xl bg-white/5 p-4"
             >
-              <p className="font-semibold">{member.name}</p>
+              <p className="font-semibold">
+                {member.name}
+              </p>
+
               <p className="d-muted mt-1 text-xs">
                 {member.employeeId || member.id}
               </p>
+
               <p className="mt-2 text-sm text-[#d98aab]">
                 {member.skills?.join(" · ") ||
                   member.role ||
@@ -793,21 +1073,33 @@ function TeamDashboardContent({ group, onBack }) {
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setActiveTab("tasks")}
-              className={activeTab === "tasks" ? "d-btn" : "d-btn-ghost"}
+              className={
+                activeTab === "tasks"
+                  ? "d-btn"
+                  : "d-btn-ghost"
+              }
             >
               Tasks
             </button>
 
             <button
               onClick={() => setActiveTab("milestones")}
-              className={activeTab === "milestones" ? "d-btn" : "d-btn-ghost"}
+              className={
+                activeTab === "milestones"
+                  ? "d-btn"
+                  : "d-btn-ghost"
+              }
             >
               My Progress
             </button>
 
             <button
               onClick={() => setActiveTab("reports")}
-              className={activeTab === "reports" ? "d-btn" : "d-btn-ghost"}
+              className={
+                activeTab === "reports"
+                  ? "d-btn"
+                  : "d-btn-ghost"
+              }
             >
               Project Reports
             </button>
@@ -832,6 +1124,7 @@ function TeamDashboardContent({ group, onBack }) {
             {isManager && (
               <div className="flex justify-end">
                 <button
+                  type="button"
                   onClick={() => {
                     setShowTaskForm((value) => !value);
                     setError("");
@@ -839,8 +1132,15 @@ function TeamDashboardContent({ group, onBack }) {
                   }}
                   className="d-btn"
                 >
-                  {showTaskForm ? <X size={16} /> : <Plus size={16} />}
-                  {showTaskForm ? "Close" : "Add Team Task"}
+                  {showTaskForm ? (
+                    <X size={16} />
+                  ) : (
+                    <Plus size={16} />
+                  )}
+
+                  {showTaskForm
+                    ? "Close"
+                    : "Add Team Task"}
                 </button>
               </div>
             )}
@@ -855,34 +1155,49 @@ function TeamDashboardContent({ group, onBack }) {
                 </h3>
 
                 <div>
-                  <label className="mb-2 block text-sm">Task title</label>
+                  <label className="mb-2 block text-sm">
+                    Task title
+                  </label>
+
                   <input
                     className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-white outline-none"
                     placeholder="Example: Design the login page"
                     value={taskForm.title}
-                    onChange={(e) => updateForm("title", e.target.value)}
+                    onChange={(e) =>
+                      updateForm("title", e.target.value)
+                    }
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-sm">Description</label>
+                  <label className="mb-2 block text-sm">
+                    Description
+                  </label>
+
                   <textarea
                     className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-white outline-none"
                     rows="3"
                     placeholder="Describe what the team member needs to do..."
                     value={taskForm.description}
-                    onChange={(e) => updateForm("description", e.target.value)}
+                    onChange={(e) =>
+                      updateForm("description", e.target.value)
+                    }
                   />
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-2 block text-sm">Priority</label>
+                    <label className="mb-2 block text-sm">
+                      Priority
+                    </label>
+
                     <select
                       className="w-full rounded-xl border border-white/10 bg-[#21142d] px-4 py-3 text-white"
                       value={taskForm.priority}
-                      onChange={(e) => updateForm("priority", e.target.value)}
+                      onChange={(e) =>
+                        updateForm("priority", e.target.value)
+                      }
                     >
                       <option value="low">Low</option>
                       <option value="medium">Medium</option>
@@ -891,12 +1206,17 @@ function TeamDashboardContent({ group, onBack }) {
                   </div>
 
                   <div>
-                    <label className="mb-2 block text-sm">Due date</label>
+                    <label className="mb-2 block text-sm">
+                      Due date
+                    </label>
+
                     <input
                       type="date"
                       className="w-full rounded-xl border border-white/10 bg-[#21142d] px-4 py-3 text-white"
                       value={taskForm.dueDate}
-                      onChange={(e) => updateForm("dueDate", e.target.value)}
+                      onChange={(e) =>
+                        updateForm("dueDate", e.target.value)
+                      }
                     />
                   </div>
                 </div>
@@ -908,8 +1228,12 @@ function TeamDashboardContent({ group, onBack }) {
 
                   <div className="grid gap-2 sm:grid-cols-2">
                     {members.map((member) => {
-                      const id = String(member._id || member.id);
-                      const selected = taskForm.assignedTo.includes(id);
+                      const id = String(
+                        member._id || member.id
+                      );
+
+                      const selected =
+                        taskForm.assignedTo.includes(id);
 
                       return (
                         <label
@@ -919,12 +1243,16 @@ function TeamDashboardContent({ group, onBack }) {
                           <input
                             type="checkbox"
                             checked={selected}
-                            onChange={() => toggleAssignee(id)}
+                            onChange={() =>
+                              toggleAssignee(id)
+                            }
                           />
+
                           <span>
                             <span className="block text-sm font-medium">
                               {member.name}
                             </span>
+
                             <span className="d-muted text-xs">
                               {member.employeeId || ""}
                             </span>
@@ -937,28 +1265,55 @@ function TeamDashboardContent({ group, onBack }) {
 
                 <button
                   type="submit"
-                  disabled={savingTask || loadingProject || !resolvedProjectId}
-                  className="d-btn"
+                  disabled={
+                    savingTask ||
+                    loadingProject ||
+                    !resolvedProjectId
+                  }
+                  className="d-btn disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {savingTask ? (
-                    <Loader2 size={16} className="animate-spin" />
+                    <Loader2
+                      size={16}
+                      className="animate-spin"
+                    />
                   ) : (
                     <Plus size={16} />
                   )}
-                  {savingTask ? "Creating..." : "Create Team Task"}
+
+                  {savingTask
+                    ? "Creating..."
+                    : loadingProject
+                    ? "Loading project..."
+                    : !resolvedProjectId
+                    ? "Project not ready"
+                    : "Create Team Task"}
                 </button>
               </form>
             )}
 
             {loadingProject ? (
               <div className="flex items-center justify-center gap-2 py-8">
-                <Loader2 size={20} className="animate-spin text-[#d98aab]" />
-                <p className="d-muted">Loading project tasks...</p>
+                <Loader2
+                  size={20}
+                  className="animate-spin text-[#d98aab]"
+                />
+
+                <p className="d-muted">
+                  Loading project tasks...
+                </p>
               </div>
             ) : teamTasks.length === 0 ? (
               <div className="py-8 text-center">
-                <ClipboardList size={32} className="mx-auto mb-3 text-[#d98aab]" />
-                <p className="d-muted">No team tasks have been assigned yet.</p>
+                <ClipboardList
+                  size={32}
+                  className="mx-auto mb-3 text-[#d98aab]"
+                />
+
+                <p className="d-muted">
+                  No team tasks have been assigned yet.
+                </p>
+
                 {isManager && (
                   <p className="d-muted mt-1 text-xs">
                     Click Add Team Task to create the first task.
@@ -973,25 +1328,40 @@ function TeamDashboardContent({ group, onBack }) {
                 const status = normalizeStatus(task.status);
 
                 return (
-                  <div key={id} className="rounded-2xl bg-white/5 p-4">
+                  <div
+                    key={id}
+                    className="rounded-2xl bg-white/5 p-4"
+                  >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
-                        <p className="font-semibold">{task.title}</p>
+                        <p className="font-semibold">
+                          {task.title}
+                        </p>
+
                         <p className="d-muted mt-2 text-sm">
-                          {task.description || "No description provided."}
+                          {task.description ||
+                            "No description provided."}
                         </p>
                       </div>
 
                       <span className="d-tag">
-                        {TASK_STATUSES.find((item) => item.value === status)?.label}
+                        {
+                          TASK_STATUSES.find(
+                            (item) => item.value === status
+                          )?.label
+                        }
                       </span>
                     </div>
 
                     <div className="d-muted mt-3 flex flex-wrap gap-4 text-xs">
                       <span>
-                        Assigned: {getAssigneeNames(task) || "Not assigned"}
+                        Assigned:{" "}
+                        {getAssigneeNames(task) || "Not assigned"}
                       </span>
-                      <span>Priority: {task.priority || "medium"}</span>
+
+                      <span>
+                        Priority: {task.priority || "medium"}
+                      </span>
 
                       {task.dueDate && (
                         <span className="flex items-center gap-1">
@@ -1006,15 +1376,26 @@ function TeamDashboardContent({ group, onBack }) {
                         {TASK_STATUSES.map((item) => (
                           <button
                             key={item.value}
-                            disabled={busy || status === item.value}
-                            onClick={() => updateTaskStatus(task, item.value)}
+                            type="button"
+                            disabled={
+                              busy || status === item.value
+                            }
+                            onClick={() =>
+                              updateTaskStatus(task, item.value)
+                            }
                             className={
-                              status === item.value ? "d-btn" : "d-btn-ghost"
+                              status === item.value
+                                ? "d-btn"
+                                : "d-btn-ghost"
                             }
                           >
                             {busy && status !== item.value && (
-                              <Loader2 size={14} className="animate-spin" />
+                              <Loader2
+                                size={14}
+                                className="animate-spin"
+                              />
                             )}
+
                             {item.label}
                           </button>
                         ))}
@@ -1043,8 +1424,14 @@ function TeamDashboardContent({ group, onBack }) {
 
             {loadingProject ? (
               <div className="flex items-center justify-center gap-2 py-8">
-                <Loader2 size={20} className="animate-spin" />
-                <span className="d-muted">Loading progress...</span>
+                <Loader2
+                  size={20}
+                  className="animate-spin"
+                />
+
+                <span className="d-muted">
+                  Loading progress...
+                </span>
               </div>
             ) : (
               <>
@@ -1052,36 +1439,53 @@ function TeamDashboardContent({ group, onBack }) {
                   {renderTaskStatusCard(
                     "To Do",
                     todoTasks,
-                    <Circle size={20} className="text-gray-400" />,
+                    <Circle
+                      size={20}
+                      className="text-gray-400"
+                    />,
                     "text-gray-300"
                   )}
 
                   {renderTaskStatusCard(
                     "In Progress",
                     inProgressTasks,
-                    <Clock size={20} className="text-yellow-400" />,
+                    <Clock
+                      size={20}
+                      className="text-yellow-400"
+                    />,
                     "text-yellow-400"
                   )}
 
                   {renderTaskStatusCard(
                     "In Review",
                     reviewTasks,
-                    <ClipboardList size={20} className="text-blue-400" />,
+                    <ClipboardList
+                      size={20}
+                      className="text-blue-400"
+                    />,
                     "text-blue-400"
                   )}
 
                   {renderTaskStatusCard(
                     "Completed",
                     completedTaskList,
-                    <CheckCircle2 size={20} className="text-green-400" />,
+                    <CheckCircle2
+                      size={20}
+                      className="text-green-400"
+                    />,
                     "text-green-400"
                   )}
                 </div>
 
                 <div className="rounded-2xl bg-white/5 p-5">
                   <div className="mb-3 flex items-center justify-between">
-                    <h3 className="font-semibold">Overall Completion</h3>
-                    <span className="font-semibold">{progress}%</span>
+                    <h3 className="font-semibold">
+                      Overall Completion
+                    </h3>
+
+                    <span className="font-semibold">
+                      {progress}%
+                    </span>
                   </div>
 
                   <div className="h-3 overflow-hidden rounded-full bg-white/10">
@@ -1130,13 +1534,17 @@ function TeamDashboardContent({ group, onBack }) {
 
                 {milestones.length > 0 && (
                   <div className="space-y-3 border-t border-white/10 pt-5">
-                    <h3 className="font-semibold">Project Milestones</h3>
+                    <h3 className="font-semibold">
+                      Project Milestones
+                    </h3>
 
                     {milestones.map((milestone) => {
                       const id = milestone._id || milestone.id;
+
                       const completed = Boolean(
                         milestone.done || milestone.completed
                       );
+
                       const busy = busyId === String(id);
 
                       return (
@@ -1146,9 +1554,15 @@ function TeamDashboardContent({ group, onBack }) {
                         >
                           <div className="flex items-center gap-3">
                             {completed ? (
-                              <CheckCircle2 size={22} className="text-green-400" />
+                              <CheckCircle2
+                                size={22}
+                                className="text-green-400"
+                              />
                             ) : (
-                              <Circle size={22} className="text-[#d98aab]" />
+                              <Circle
+                                size={22}
+                                className="text-[#d98aab]"
+                              />
                             )}
 
                             <div>
@@ -1157,23 +1571,33 @@ function TeamDashboardContent({ group, onBack }) {
                                   milestone.title ||
                                   milestone.name}
                               </p>
+
                               <p className="d-muted text-xs">
-                                {completed ? "Completed" : "Pending"}
+                                {completed
+                                  ? "Completed"
+                                  : "Pending"}
                               </p>
                             </div>
                           </div>
 
                           {!isManager && (
                             <button
+                              type="button"
                               className="d-btn"
                               disabled={busy}
-                              onClick={() => toggleMilestone(milestone)}
+                              onClick={() =>
+                                toggleMilestone(milestone)
+                              }
                             >
                               {busy ? (
-                                <Loader2 size={15} className="animate-spin" />
+                                <Loader2
+                                  size={15}
+                                  className="animate-spin"
+                                />
                               ) : (
                                 <CheckCircle2 size={15} />
                               )}
+
                               {completed ? "Undo" : "Complete"}
                             </button>
                           )}
@@ -1192,7 +1616,11 @@ function TeamDashboardContent({ group, onBack }) {
           <div className="space-y-6">
             <div>
               <div className="flex items-center gap-2">
-                <FileText size={20} className="text-[#f3b7d3]" />
+                <FileText
+                  size={20}
+                  className="text-[#f3b7d3]"
+                />
+
                 <h3 className="serif text-xl font-semibold">
                   Group Project Reports
                 </h3>
@@ -1208,14 +1636,18 @@ function TeamDashboardContent({ group, onBack }) {
                 onSubmit={uploadProjectReport}
                 className="space-y-4 rounded-2xl border border-white/10 bg-white/5 p-5"
               >
-                <h4 className="font-semibold">Upload Project Report</h4>
+                <h4 className="font-semibold">
+                  Upload Project Report
+                </h4>
 
                 <input
                   name="reportFile"
                   type="file"
                   accept=".pdf,.doc,.docx,.txt"
                   onChange={(event) =>
-                    setReportFile(event.target.files?.[0] || null)
+                    setReportFile(
+                      event.target.files?.[0] || null
+                    )
                   }
                   className="block w-full text-sm text-gray-300 file:mr-4 file:rounded-xl file:border-0 file:bg-[#a52d67] file:px-4 file:py-2 file:text-white"
                 />
@@ -1228,26 +1660,42 @@ function TeamDashboardContent({ group, onBack }) {
 
                 <button
                   type="submit"
-                  disabled={uploadingReport || !resolvedProjectId}
+                  disabled={
+                    uploadingReport || !resolvedProjectId
+                  }
                   className="d-btn"
                 >
                   {uploadingReport ? (
-                    <Loader2 size={16} className="animate-spin" />
+                    <Loader2
+                      size={16}
+                      className="animate-spin"
+                    />
                   ) : (
                     <Upload size={16} />
                   )}
-                  {uploadingReport ? "Uploading..." : "Upload Report"}
+
+                  {uploadingReport
+                    ? "Uploading..."
+                    : "Upload Report"}
                 </button>
               </form>
             )}
 
             <div className="space-y-3">
-              <h4 className="font-semibold">Available Reports</h4>
+              <h4 className="font-semibold">
+                Available Reports
+              </h4>
 
               {loadingReports ? (
                 <div className="flex items-center gap-2 py-5">
-                  <Loader2 size={18} className="animate-spin" />
-                  <span className="d-muted text-sm">Loading reports...</span>
+                  <Loader2
+                    size={18}
+                    className="animate-spin"
+                  />
+
+                  <span className="d-muted text-sm">
+                    Loading reports...
+                  </span>
                 </div>
               ) : reports.length === 0 ? (
                 <p className="d-muted rounded-xl bg-white/5 p-5 text-center text-sm">
@@ -1263,7 +1711,11 @@ function TeamDashboardContent({ group, onBack }) {
                       className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/5 p-4"
                     >
                       <div className="flex items-center gap-3">
-                        <FileText size={22} className="text-[#d98aab]" />
+                        <FileText
+                          size={22}
+                          className="text-[#d98aab]"
+                        />
+
                         <div>
                           <p className="font-medium">
                             {report.originalName ||
@@ -1273,7 +1725,9 @@ function TeamDashboardContent({ group, onBack }) {
 
                           <p className="d-muted text-xs">
                             {report.createdAt
-                              ? new Date(report.createdAt).toLocaleDateString()
+                              ? new Date(
+                                  report.createdAt
+                                ).toLocaleDateString()
                               : "Uploaded report"}
                           </p>
                         </div>
@@ -1315,9 +1769,14 @@ function TeamDashboardContent({ group, onBack }) {
               <div className="space-y-4 rounded-2xl border border-[#d98aab]/30 bg-white/5 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="font-semibold">Report AI Assistant</p>
+                    <p className="font-semibold">
+                      Report AI Assistant
+                    </p>
+
                     <p className="d-muted mt-1 text-xs">
-                      Report: {selectedReport.originalName || "Selected report"}
+                      Report:{" "}
+                      {selectedReport.originalName ||
+                        "Selected report"}
                     </p>
                   </div>
 
@@ -1340,26 +1799,39 @@ function TeamDashboardContent({ group, onBack }) {
                   using the uploaded report content.
                 </p>
 
-                <form onSubmit={askReportAI} className="space-y-3">
+                <form
+                  onSubmit={askReportAI}
+                  className="space-y-3"
+                >
                   <textarea
                     rows="3"
                     value={question}
-                    onChange={(e) => setQuestion(e.target.value)}
+                    onChange={(e) =>
+                      setQuestion(e.target.value)
+                    }
                     placeholder="Ask something about this report..."
                     className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-white outline-none"
                   />
 
                   <button
                     type="submit"
-                    disabled={askingAI || !question.trim()}
+                    disabled={
+                      askingAI || !question.trim()
+                    }
                     className="d-btn"
                   >
                     {askingAI ? (
-                      <Loader2 size={16} className="animate-spin" />
+                      <Loader2
+                        size={16}
+                        className="animate-spin"
+                      />
                     ) : (
                       <MessageCircle size={16} />
                     )}
-                    {askingAI ? "Thinking..." : "Ask Assistant"}
+
+                    {askingAI
+                      ? "Thinking..."
+                      : "Ask Assistant"}
                   </button>
                 </form>
 

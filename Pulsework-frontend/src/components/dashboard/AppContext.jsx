@@ -1,4 +1,3 @@
-
 /* eslint-disable react-refresh/only-export-components */
 
 import {
@@ -18,6 +17,7 @@ const ACT_KEY = "pulseworks_activity_v6";
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MANAGER_EMPLOYEE_ID = "manager001";
 const TOKEN_KEY = "pulseworks_auth_token";
+const SESSION_KEY = "pulseworks_session_v6";
 
 /* ---------- storage helpers ---------- */
 
@@ -194,13 +194,34 @@ export function AppProvider({ children }) {
     read(localStorage, ACT_KEY, [])
   );
 
-  const [session, setSession] = useState({
-    role: null,
-    meId: null,
+  // Restore the existing tab session on refresh.
+  const [session, setSession] = useState(() => {
+    const savedToken = sessionStorage.getItem(TOKEN_KEY);
+    const savedSession = read(sessionStorage, SESSION_KEY, null);
+
+    if (
+      savedToken &&
+      savedSession?.role &&
+      savedSession?.meId
+    ) {
+      return {
+        role: savedSession.role,
+        meId: savedSession.meId,
+      };
+    }
+
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(SESSION_KEY);
+
+    return {
+      role: null,
+      meId: null,
+    };
   });
 
   const [authLoading, setAuthLoading] = useState(true);
-    /* ---------- current logged-in user ---------- */
+
+  /* ---------- current logged-in user ---------- */
 
   const rawMe =
     allEmployees.find(
@@ -215,6 +236,35 @@ export function AppProvider({ children }) {
         : null;
 
   const me = rawMe;
+
+  /* ---------- finish session initialization ---------- */
+
+  useEffect(() => {
+    setAuthLoading(false);
+  }, []);
+
+  /* ---------- clear invalid session ---------- */
+
+  const clearSession = useCallback(() => {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(SESSION_KEY);
+
+    setSession({
+      role: null,
+      meId: null,
+    });
+
+    setAllEmployees([]);
+    setAllTasks([]);
+    setTaskGroups([]);
+    setGroupProjects([]);
+    setProjectEmployees([]);
+
+    setEmployeesLoading(false);
+    setTasksLoading(false);
+    setGroupsLoading(false);
+    setProjectsLoading(false);
+  }, []);
 
   /* ---------- load employees ---------- */
 
@@ -262,11 +312,15 @@ export function AppProvider({ children }) {
         apiMessage(error, "Unable to load employees.")
       );
 
+      if (error.response?.status === 401) {
+        clearSession();
+      }
+
       return [];
     } finally {
       setEmployeesLoading(false);
     }
-  }, [session.meId, session.role]);
+  }, [session.meId, session.role, clearSession]);
 
   /* ---------- load tasks ---------- */
 
@@ -294,11 +348,15 @@ export function AppProvider({ children }) {
         apiMessage(error, "Unable to load tasks.")
       );
 
+      if (error.response?.status === 401) {
+        clearSession();
+      }
+
       return [];
     } finally {
       setTasksLoading(false);
     }
-  }, [session.meId, session.role]);
+  }, [session.meId, session.role, clearSession]);
 
   /* ---------- load task groups ---------- */
 
@@ -328,11 +386,15 @@ export function AppProvider({ children }) {
         apiMessage(error, "Unable to load task groups.")
       );
 
+      if (error.response?.status === 401) {
+        clearSession();
+      }
+
       return [];
     } finally {
       setGroupsLoading(false);
     }
-  }, [session.meId, session.role]);
+  }, [session.meId, session.role, clearSession]);
 
   /* ---------- create task group: manager only ---------- */
 
@@ -412,49 +474,6 @@ export function AppProvider({ children }) {
   useEffect(() => {
     write(localStorage, ACT_KEY, allActivity);
   }, [allActivity]);
-  
-  /* ---------- always start from login on app launch ---------- */
-
-  useEffect(() => {
-    let active = true;
-
-    const startFreshSession = async () => {
-      try {
-        await api.post("/employees/logout");
-      } catch (error) {
-        console.error(
-          "Previous session cleanup:",
-          error.response?.data?.message || error.message
-        );
-      } finally {
-        sessionStorage.removeItem(TOKEN_KEY);
-
-        // Do not use return inside finally.
-        if (active) {
-          setSession({
-            role: null,
-            meId: null,
-          });
-
-          setAllEmployees([]);
-          setAllTasks([]);
-          setTaskGroups([]);
-          setGroupProjects([]);
-          setProjectEmployees([]);
-
-          setAuthLoading(false);
-          setEmployeesLoading(false);
-        }
-      }
-    };
-
-    startFreshSession();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
 
   /* ---------- load group projects ---------- */
 
@@ -483,11 +502,15 @@ export function AppProvider({ children }) {
         apiMessage(error, "Unable to load group projects.")
       );
 
+      if (error.response?.status === 401) {
+        clearSession();
+      }
+
       return [];
     } finally {
       setProjectsLoading(false);
     }
-  }, [session.role, session.meId]);
+  }, [session.role, session.meId, clearSession]);
 
   /* ---------- get one group project directly by ID ---------- */
 
@@ -583,8 +606,12 @@ export function AppProvider({ children }) {
         "Unable to load project employees:",
         error.response?.data?.message || error.message
       );
+
+      if (error.response?.status === 401) {
+        clearSession();
+      }
     }
-  }, [session.role, session.meId]);
+  }, [session.role, session.meId, clearSession]);
 
   /* ---------- create group project: manager only ---------- */
 
@@ -716,6 +743,39 @@ export function AppProvider({ children }) {
     loadProjectEmployees,
   ]);
 
+  /* ---------- automatically refresh shared data ---------- */
+
+  useEffect(() => {
+    if (authLoading || !session.meId || !session.role) {
+      return;
+    }
+
+    const refreshSharedData = async () => {
+      await loadTasks();
+
+      if (session.role === "manager") {
+        await Promise.all([
+          loadEmployees(),
+          loadProjectEmployees(),
+        ]);
+      }
+    };
+
+    const intervalId = window.setInterval(
+      refreshSharedData,
+      5000
+    );
+
+    return () => window.clearInterval(intervalId);
+  }, [
+    authLoading,
+    session.meId,
+    session.role,
+    loadTasks,
+    loadEmployees,
+    loadProjectEmployees,
+  ]);
+
   /* ---------- role-based employee visibility ---------- */
 
   const employees =
@@ -824,17 +884,10 @@ export function AppProvider({ children }) {
       const employeeData = response.data.employee;
       const token = response.data.token;
 
-      if (!employeeData) {
+      if (!employeeData || !token) {
         return {
           success: false,
-          message: "Backend did not return employee details.",
-        };
-      }
-
-      if (!token) {
-        return {
-          success: false,
-          message: "Backend did not return an authentication token.",
+          message: "Backend did not return valid login details.",
         };
       }
 
@@ -842,6 +895,7 @@ export function AppProvider({ children }) {
 
       if (manager.accountRole !== "manager") {
         sessionStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(SESSION_KEY);
 
         return {
           success: false,
@@ -850,6 +904,13 @@ export function AppProvider({ children }) {
       }
 
       sessionStorage.setItem(TOKEN_KEY, token);
+
+      const newSession = {
+        role: "manager",
+        meId: manager.id,
+      };
+
+      write(sessionStorage, SESSION_KEY, newSession);
 
       setAllEmployees((previous) =>
         previous.some(
@@ -863,16 +924,14 @@ export function AppProvider({ children }) {
           : [...previous, manager]
       );
 
-      setSession({
-        role: "manager",
-        meId: manager.id,
-      });
+      setSession(newSession);
 
       return {
         success: true,
       };
     } catch (error) {
       sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(SESSION_KEY);
 
       setSession({
         role: null,
@@ -916,17 +975,10 @@ export function AppProvider({ children }) {
       const employeeData = response.data.employee;
       const token = response.data.token;
 
-      if (!employeeData) {
+      if (!employeeData || !token) {
         return {
           success: false,
-          message: "Backend did not return employee details.",
-        };
-      }
-
-      if (!token) {
-        return {
-          success: false,
-          message: "Backend did not return an authentication token.",
+          message: "Backend did not return valid login details.",
         };
       }
 
@@ -934,6 +986,7 @@ export function AppProvider({ children }) {
 
       if (employee.accountRole === "manager") {
         sessionStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(SESSION_KEY);
 
         return {
           success: false,
@@ -942,6 +995,13 @@ export function AppProvider({ children }) {
       }
 
       sessionStorage.setItem(TOKEN_KEY, token);
+
+      const newSession = {
+        role: "employee",
+        meId: employee.id,
+      };
+
+      write(sessionStorage, SESSION_KEY, newSession);
 
       setAllEmployees((previous) =>
         previous.some(
@@ -955,16 +1015,14 @@ export function AppProvider({ children }) {
           : [...previous, employee]
       );
 
-      setSession({
-        role: "employee",
-        meId: employee.id,
-      });
+      setSession(newSession);
 
       return {
         success: true,
       };
     } catch (error) {
       sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(SESSION_KEY);
 
       setSession({
         role: null,
@@ -994,18 +1052,8 @@ export function AppProvider({ children }) {
     } catch (error) {
       console.error("Logout request failed:", error);
     } finally {
-      sessionStorage.removeItem(TOKEN_KEY);
+      clearSession();
 
-      setSession({
-        role: null,
-        meId: null,
-      });
-
-      setAllEmployees([]);
-      setAllTasks([]);
-      setTaskGroups([]);
-      setGroupProjects([]);
-      setProjectEmployees([]);
       setAllActivity([]);
 
       setEmployeesError("");
@@ -1697,9 +1745,6 @@ export function AppProvider({ children }) {
 
   /* ---------- update task status ---------- */
 
-  
-  /* ---------- update task status ---------- */
-
   const moveTask = async (taskId, status) => {
     const task = allTasks.find(
       (item) => String(item.id) === String(taskId)
@@ -1732,7 +1777,6 @@ export function AppProvider({ children }) {
 
     const previousStatus = task.status;
 
-    // EMPLOYEE: completing work means submitting it for manager approval.
     if (role === "employee" && status === "done") {
       if (
         !["inprogress", "revision_requested"].includes(task.status)
@@ -1781,7 +1825,6 @@ export function AppProvider({ children }) {
       }
     }
 
-    // Employees can only move To-Do tasks to In Progress.
     if (
       role === "employee" &&
       status !== "inprogress"
@@ -1803,7 +1846,6 @@ export function AppProvider({ children }) {
       };
     }
 
-    // Optimistic update.
     setAllTasks((previous) =>
       previous.map((item) =>
         String(item.id) === String(taskId)
@@ -1969,14 +2011,12 @@ export function AppProvider({ children }) {
         reloadEmployees: loadEmployees,
         reloadTasks: loadTasks,
 
-        // Task Groups
         taskGroups,
         groupsLoading,
         groupsError,
         createTaskGroup,
         reloadTaskGroups: loadTaskGroups,
 
-        // Group Projects
         groupProjects: visibleGroupProjects,
         allGroupProjects: groupProjects,
         projectsLoading,
@@ -1984,7 +2024,6 @@ export function AppProvider({ children }) {
         projectEmployees,
         createGroupProject,
 
-        // Both names are exposed so AppShell can use either one.
         getGroupProjectById,
         getProjectById: getGroupProjectById,
 
