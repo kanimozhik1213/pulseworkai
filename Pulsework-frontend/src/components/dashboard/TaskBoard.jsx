@@ -66,11 +66,11 @@ function getTaskId(task) {
 }
 
 /* =====================================================
-   EMPLOYEE APPROVAL MANAGEMENT
+   EMPLOYEE REGISTRATION APPROVAL MANAGEMENT
 ===================================================== */
 
 function EmployeeApprovals() {
-  const [pendingEmployees, setPendingEmployees] = useState([]);
+  const [pendingRequests, setPendingRequests] = useState([]);
   const [approvedEmployees, setApprovedEmployees] = useState([]);
   const [drafts, setDrafts] = useState({});
 
@@ -79,25 +79,32 @@ function EmployeeApprovals() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  /* =========================================
+     LOAD REGISTRATION REQUESTS AND EMPLOYEES
+  ========================================= */
+
   const loadEmployees = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
 
-      const [pendingResponse, approvedResponse] =
+      const [requestResponse, approvedResponse] =
         await Promise.all([
-          api.get("/employees/pending"),
+          api.get("/employees/registration-requests"),
           api.get("/employees"),
         ]);
 
-      const pending = getEmployeesFromResponse(pendingResponse);
+      const requests = Array.isArray(
+        requestResponse?.data?.requests
+      )
+        ? requestResponse.data.requests
+        : [];
+
       const approved = getEmployeesFromResponse(approvedResponse);
 
-      setPendingEmployees(
-        pending.filter(
-          (employee) =>
-            employee.accountRole !== "manager" &&
-            employee.approvalStatus !== "approved"
+      setPendingRequests(
+        requests.filter(
+          (request) => request.status === "pending"
         )
       );
 
@@ -113,11 +120,13 @@ function EmployeeApprovals() {
       setDrafts((previous) => {
         const updated = { ...previous };
 
-        pending.forEach((employee) => {
-          if (!updated[employee._id]) {
-            updated[employee._id] = {
+        requests.forEach((request) => {
+          const id = request._id;
+
+          if (!updated[id]) {
+            updated[id] = {
               employeeId: "",
-              role: "",
+              password: "",
             };
           }
         });
@@ -132,14 +141,18 @@ function EmployeeApprovals() {
   }, []);
 
   useEffect(() => {
-  const timer = window.setTimeout(() => {
-    loadEmployees();
-  }, 0);
+    const timer = window.setTimeout(() => {
+      loadEmployees();
+    }, 0);
 
-  return () => {
-    window.clearTimeout(timer);
-  };
-}, [loadEmployees]);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [loadEmployees]);
+
+  /* =========================================
+     UPDATE MANAGER INPUTS
+  ========================================= */
 
   const updateDraft = (id, field, value) => {
     setDrafts((previous) => ({
@@ -151,15 +164,19 @@ function EmployeeApprovals() {
     }));
   };
 
-  const handleApprove = async (employee) => {
-    const id = employee._id;
+  /* =========================================
+     APPROVE REGISTRATION REQUEST
+  ========================================= */
+
+  const handleApprove = async (request) => {
+    const id = request._id;
     const draft = drafts[id] || {};
 
     const employeeId = draft.employeeId?.trim();
-    const role = draft.role?.trim();
+    const password = draft.password;
 
-    if (!employeeId || !role) {
-      setError("Please enter Employee ID and Job Role.");
+    if (!employeeId || !password) {
+      setError("Please enter Employee ID and password.");
       setMessage("");
       return;
     }
@@ -169,12 +186,25 @@ function EmployeeApprovals() {
       setError("");
       setMessage("");
 
-      await api.patch(`/employees/${id}/approve`, {
-        employeeId,
-        role,
-      });
+      await api.post(
+        `/employees/registration-requests/${id}/approve`,
+        {
+          employeeId,
+          password,
+        }
+      );
 
-      setMessage(`${employee.name} has been approved successfully.`);
+      setMessage(
+        `${request.name} has been approved successfully.`
+      );
+
+      setDrafts((previous) => ({
+        ...previous,
+        [id]: {
+          employeeId: "",
+          password: "",
+        },
+      }));
 
       await loadEmployees();
     } catch (err) {
@@ -184,17 +214,25 @@ function EmployeeApprovals() {
     }
   };
 
-  const handleReject = async (employee) => {
-    const id = employee._id;
+  /* =========================================
+     REJECT REGISTRATION REQUEST
+  ========================================= */
+
+  const handleReject = async (request) => {
+    const id = request._id;
 
     try {
       setBusyId(id);
       setError("");
       setMessage("");
 
-      await api.patch(`/employees/${id}/reject`);
+      await api.patch(
+        `/employees/registration-requests/${id}/reject`
+      );
 
-      setMessage(`${employee.name} registration has been rejected.`);
+      setMessage(
+        `${request.name} registration has been rejected.`
+      );
 
       await loadEmployees();
     } catch (err) {
@@ -204,8 +242,15 @@ function EmployeeApprovals() {
     }
   };
 
+  /* =========================================
+     REGISTRATION APPROVAL UI
+  ========================================= */
+
   return (
     <div className="space-y-5">
+
+      {/* EMPLOYEE MANAGEMENT HEADER */}
+
       <div className="d-panel p-5 md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -218,7 +263,7 @@ function EmployeeApprovals() {
             </h2>
 
             <p className="d-muted mt-1 text-sm">
-              Manage new employee registrations and approved accounts.
+              Review employee registration requests and manage approved accounts.
             </p>
           </div>
 
@@ -236,6 +281,8 @@ function EmployeeApprovals() {
           </button>
         </div>
 
+        {/* STATISTICS */}
+
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-amber-400/20 bg-amber-500/10 p-4">
             <p className="text-sm text-amber-300">
@@ -243,7 +290,7 @@ function EmployeeApprovals() {
             </p>
 
             <p className="mt-1 text-3xl font-semibold text-white">
-              {pendingEmployees.length}
+              {pendingRequests.length}
             </p>
           </div>
 
@@ -258,6 +305,8 @@ function EmployeeApprovals() {
           </div>
         </div>
 
+        {/* ERROR MESSAGE */}
+
         {error && (
           <p
             role="alert"
@@ -266,6 +315,8 @@ function EmployeeApprovals() {
             {error}
           </p>
         )}
+
+        {/* SUCCESS MESSAGE */}
 
         {message && (
           <p
@@ -277,22 +328,26 @@ function EmployeeApprovals() {
         )}
       </div>
 
+      {/* PENDING REGISTRATION REQUESTS */}
+
       <section className="d-panel p-5 md:p-6">
         <div className="mb-5 flex items-center gap-2">
           <UserCheck size={20} className="text-amber-300" />
 
           <h2 className="serif text-2xl font-semibold">
-            Pending Approvals
+            Pending Registration Requests
           </h2>
 
-          <span className="d-tag">{pendingEmployees.length}</span>
+          <span className="d-tag">
+            {pendingRequests.length}
+          </span>
         </div>
 
         {loading ? (
           <p className="d-muted py-6 text-center">
-            Loading registrations...
+            Loading registration requests...
           </p>
-        ) : pendingEmployees.length === 0 ? (
+        ) : pendingRequests.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[rgba(243,183,211,.22)] p-7 text-center">
             <UserCheck
               size={28}
@@ -300,35 +355,52 @@ function EmployeeApprovals() {
             />
 
             <p className="serif text-xl font-semibold">
-              No Pending Approvals
+              No Pending Registration Requests
             </p>
 
             <p className="d-muted mt-1 text-sm">
-              New employee registrations will appear here.
+              New employee registration requests will appear here.
             </p>
           </div>
         ) : (
           <div className="space-y-4">
-            {pendingEmployees.map((employee) => {
-              const id = employee._id;
+            {pendingRequests.map((request) => {
+              const id = request._id;
 
               const draft = drafts[id] || {
                 employeeId: "",
-                role: "",
+                password: "",
               };
 
               const isBusy = busyId === id;
 
               return (
                 <div key={id} className="d-card">
+
+                  {/* REQUEST DETAILS */}
+
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <h3 className="font-semibold text-base">
-                        {employee.name}
+                      <h3 className="text-base font-semibold">
+                        {request.name || "Name not provided"}
                       </h3>
 
                       <p className="d-muted mt-1 text-sm">
-                        {employee.email}
+                        {request.email}
+                      </p>
+
+                      <p className="mt-2 text-sm text-[#f3b7d3]">
+                        Requested Role:{" "}
+                        <span className="font-semibold">
+                          {request.role || "Not specified"}
+                        </span>
+                      </p>
+
+                      <p className="d-muted mt-1 text-xs">
+                        Submitted:{" "}
+                        {request.createdAt
+                          ? new Date(request.createdAt).toLocaleString()
+                          : "Date unavailable"}
                       </p>
                     </div>
 
@@ -337,64 +409,87 @@ function EmployeeApprovals() {
                     </span>
                   </div>
 
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label
-                        className="d-label"
-                        htmlFor={`employee-id-${id}`}
-                      >
-                        Employee ID
-                      </label>
+                  {/* MANAGER ASSIGNS LOGIN CREDENTIALS */}
 
-                      <input
-                        id={`employee-id-${id}`}
-                        className="d-field"
-                        placeholder="Example: EMP001"
-                        value={draft.employeeId}
-                        disabled={isBusy}
-                        onChange={(event) =>
-                          updateDraft(id, "employeeId", event.target.value)
-                        }
-                      />
+                  <div className="mt-4 rounded-xl border border-[rgba(243,183,211,.12)] bg-black/10 p-4">
+                    <p className="mb-3 text-sm font-semibold text-[#f3b7d3]">
+                      Assign Employee Login Credentials
+                    </p>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          className="d-label"
+                          htmlFor={`employee-id-${id}`}
+                        >
+                          Employee ID
+                        </label>
+
+                        <input
+                          id={`employee-id-${id}`}
+                          className="d-field"
+                          placeholder="Example: EMP001"
+                          value={draft.employeeId}
+                          disabled={isBusy}
+                          onChange={(event) =>
+                            updateDraft(
+                              id,
+                              "employeeId",
+                              event.target.value
+                            )
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          className="d-label"
+                          htmlFor={`employee-password-${id}`}
+                        >
+                          Employee Password
+                        </label>
+
+                        <input
+                          id={`employee-password-${id}`}
+                          type="password"
+                          className="d-field"
+                          placeholder="Create employee password"
+                          value={draft.password}
+                          disabled={isBusy}
+                          onChange={(event) =>
+                            updateDraft(
+                              id,
+                              "password",
+                              event.target.value
+                            )
+                          }
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <label
-                        className="d-label"
-                        htmlFor={`employee-role-${id}`}
-                      >
-                        Job Role
-                      </label>
-
-                      <input
-                        id={`employee-role-${id}`}
-                        className="d-field"
-                        placeholder="Example: Frontend Developer"
-                        value={draft.role}
-                        disabled={isBusy}
-                        onChange={(event) =>
-                          updateDraft(id, "role", event.target.value)
-                        }
-                      />
-                    </div>
+                    <p className="d-muted mt-2 text-xs">
+                      The employee will use these credentials to log in.
+                    </p>
                   </div>
+
+                  {/* APPROVE / REJECT BUTTONS */}
 
                   <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[rgba(243,183,211,.12)] pt-3">
                     <button
                       type="button"
                       className="d-btn-ghost"
                       disabled={isBusy}
-                      onClick={() => handleReject(employee)}
+                      onClick={() => handleReject(request)}
                     >
                       <UserX size={15} />
-                      Reject
+                      {isBusy ? "Processing..." : "Reject"}
                     </button>
 
                     <button
                       type="button"
                       className="d-btn"
                       disabled={isBusy}
-                      onClick={() => handleApprove(employee)}
+                      onClick={() => handleApprove(request)}
                     >
                       <UserCheck size={15} />
                       {isBusy ? "Processing..." : "Approve Employee"}
@@ -407,6 +502,8 @@ function EmployeeApprovals() {
         )}
       </section>
 
+      {/* APPROVED EMPLOYEES */}
+
       <section className="d-panel p-5 md:p-6">
         <div className="mb-5 flex items-center gap-2">
           <Users size={20} className="text-green-300" />
@@ -415,7 +512,9 @@ function EmployeeApprovals() {
             Approved Employees
           </h2>
 
-          <span className="d-tag">{approvedEmployees.length}</span>
+          <span className="d-tag">
+            {approvedEmployees.length}
+          </span>
         </div>
 
         {loading ? (
@@ -974,7 +1073,8 @@ export default function TaskBoard() {
 
   return (
     <div className="space-y-5">
-      {/* MANAGER EMPLOYEE APPROVALS */}
+
+      {/* MANAGER EMPLOYEE REGISTRATION APPROVALS */}
 
       {role === "manager" && <EmployeeApprovals />}
 

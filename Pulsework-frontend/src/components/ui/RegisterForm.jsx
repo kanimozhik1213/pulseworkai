@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import api from "../../config/api";
 
@@ -185,7 +186,9 @@ function getErrorMessage(err) {
 }
 
 function RegisterForm({ onLogin }) {
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [role, setRole] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
@@ -196,7 +199,14 @@ function RegisterForm({ onLogin }) {
     setError("");
     setSuccess("");
 
+    const normalizedName = name.trim();
     const normalizedEmail = email.trim().toLowerCase();
+    const normalizedRole = role.trim();
+
+    if (!normalizedName) {
+      setError("Please enter your full name.");
+      return;
+    }
 
     if (!normalizedEmail) {
       setError("Please enter your email address.");
@@ -210,11 +220,18 @@ function RegisterForm({ onLogin }) {
       return;
     }
 
+    if (!normalizedRole) {
+      setError("Please enter your role or designation.");
+      return;
+    }
+
     try {
       setLoading(true);
 
       const response = await api.post("/employees/register", {
+        name: normalizedName,
         email: normalizedEmail,
+        role: normalizedRole,
       });
 
       setSuccess(
@@ -222,7 +239,9 @@ function RegisterForm({ onLogin }) {
           "Your registration request has been sent to the manager. Please wait for approval."
       );
 
+      setName("");
       setEmail("");
+      setRole("");
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -250,11 +269,30 @@ function RegisterForm({ onLogin }) {
           </h2>
 
           <p className="muted mt-3 text-center text-sm">
-            Enter your email address to request an employee account.
+            Enter your details to request an employee account.
             The manager will review your request and create your login credentials.
           </p>
 
           <form onSubmit={handleSubmit}>
+            <div>
+              <label className="fl-label" htmlFor="registration-name">
+                Full Name
+              </label>
+
+              <input
+                id="registration-name"
+                name="name"
+                type="text"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Enter your full name"
+                className="fl-field"
+                autoComplete="name"
+                required
+                disabled={loading}
+              />
+            </div>
+
             <div>
               <label className="fl-label" htmlFor="registration-email">
                 Email Address
@@ -269,6 +307,24 @@ function RegisterForm({ onLogin }) {
                 placeholder="Enter your email address"
                 className="fl-field"
                 autoComplete="email"
+                required
+                disabled={loading}
+              />
+            </div>
+
+            <div>
+              <label className="fl-label" htmlFor="registration-role">
+                Role / Designation
+              </label>
+
+              <input
+                id="registration-role"
+                name="role"
+                type="text"
+                value={role}
+                onChange={(event) => setRole(event.target.value)}
+                placeholder="e.g. Networking"
+                className="fl-field"
                 required
                 disabled={loading}
               />

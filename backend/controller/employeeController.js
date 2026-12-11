@@ -1,4 +1,3 @@
-
 const bcrypt = require("bcryptjs");
 const Employee = require("../models/Employee");
 const File = require("../models/file");
@@ -7,10 +6,12 @@ const generateToken = require("../utils/generateToken");
 const logger = require("../config/logger");
 const { notifyAllManagers } = require("../utils/sendNotification");
 const { validatePassword } = require("../utils/passwordPolicy");
+
 const {
   byEmployeeId,
   cleanEmployee,
 } = require("../utils/employeeHelpers");
+
 const RegistrationRequest = require("../models/RegistrationRequest");
 
 const MAX_FAILED_ATTEMPTS = 4;
@@ -216,22 +217,26 @@ exports.loginEmployee = async (req, res, next) => {
 };
 
 // ======================================
-// EMPLOYEE EMAIL REGISTRATION
+// EMPLOYEE REGISTRATION
 // POST /api/employees/register
-// Employee submits ONLY email.
+// Employee submits name, email and role.
 // No Employee account is created here.
 // ======================================
 
 exports.registerEmployee = async (req, res, next) => {
   try {
+    const name = String(req.body.name || "").trim();
+
     const email = String(req.body.email || "")
       .trim()
       .toLowerCase();
 
-    if (!email) {
+    const role = String(req.body.role || "").trim();
+
+    if (!name || !email || !role) {
       return res.status(400).json({
         success: false,
-        message: "Enter your email address.",
+        message: "Enter your full name, email address and role.",
       });
     }
 
@@ -244,9 +249,7 @@ exports.registerEmployee = async (req, res, next) => {
       });
     }
 
-    const existingEmployee = await Employee.exists({ email });
-
-    if (existingEmployee) {
+    if (await Employee.exists({ email })) {
       return res.status(409).json({
         success: false,
         message:
@@ -274,6 +277,8 @@ exports.registerEmployee = async (req, res, next) => {
     }
 
     if (registrationRequest) {
+      registrationRequest.name = name;
+      registrationRequest.role = role;
       registrationRequest.status = "pending";
       registrationRequest.reviewedBy = null;
       registrationRequest.reviewedAt = null;
@@ -281,13 +286,14 @@ exports.registerEmployee = async (req, res, next) => {
       await registrationRequest.save();
     } else {
       registrationRequest = await RegistrationRequest.create({
+        name,
         email,
+        role,
         status: "pending",
       });
     }
 
-    // Notify managers. A notification failure must not undo
-    // an already-created registration request.
+    // Notify all managers about the new registration.
     try {
       const managers = await Employee.find({
         accountRole: "manager",
@@ -300,7 +306,7 @@ exports.registerEmployee = async (req, res, next) => {
       if (managers.length > 0) {
         await notifyAllManagers(io, managers, {
           title: "New employee registration request",
-          message: `${email} has requested a PulseWorks employee account. Review the request and create the employee account if approved.`,
+          message: `${name} (${email}) requested to join as ${role}. Please review the request on the Task Board.`,
           type: "employee_registered",
         });
       } else {
@@ -318,7 +324,9 @@ exports.registerEmployee = async (req, res, next) => {
     logger.info("Registration request submitted", {
       type: "audit",
       action: "registration_request",
+      name,
       email,
+      role,
       requestId: String(registrationRequest._id),
       ip: req.ip,
     });
@@ -326,7 +334,7 @@ exports.registerEmployee = async (req, res, next) => {
     return res.status(201).json({
       success: true,
       message:
-        "Your registration request has been sent to the manager. Please wait while your request is reviewed.",
+        "Your registration request has been sent to the manager. Please wait for approval.",
     });
   } catch (error) {
     if (error.code === 11000) {
@@ -440,69 +448,23 @@ exports.approveEmployee = async (req, res, next) => {
       });
     }
 
-    const employeeId = String(
-      req.body.employeeId || employee.employeeId || ""
-    ).trim();
-
-    const role = String(
-      req.body.role || employee.role || ""
-    ).trim();
-
-    if (!employeeId || !role) {
-      return res.status(400).json({
-        message: "Assign an Employee ID and role before approving.",
-      });
-    }
-
-    if (!/^[A-Za-z0-9_-]{3,20}$/.test(employeeId)) {
-      return res.status(400).json({
-        message:
-          "Employee ID must be 3 to 20 letters, numbers, - or _ (no spaces).",
-      });
-    }
-
-    if (employeeId.toLowerCase().startsWith("manager")) {
-      return res.status(400).json({
-        message: "This Employee ID is not available.",
-      });
-    }
-
-    const existingEmployee = await Employee.exists({
-      ...byEmployeeId(employeeId),
-      _id: { $ne: employee._id },
-    });
-
-    if (existingEmployee) {
-      return res.status(409).json({
-        message: "This Employee ID already exists.",
-      });
-    }
-
-    employee.employeeId = employeeId;
-    employee.role = role;
     employee.approvalStatus = "approved";
 
     await employee.save();
 
-    logger.info("Employee approved", {
+    logger.info("Employee registration approved", {
       type: "audit",
       action: "employee_approve",
-      targetId: String(employee._id),
       employeeId: employee.employeeId,
       by: req.user?.employeeId,
     });
 
-    return res.json({
-      message: `${employee.name} was approved successfully.`,
+    return res.status(200).json({
+      success: true,
+      message: `${employee.name}'s registration was approved.`,
       employee: safeEmployee(employee),
     });
   } catch (error) {
-    if (error.code === 11000) {
-      return res.status(409).json({
-        message: "This Employee ID already exists.",
-      });
-    }
-
     next(error);
   }
 };
@@ -663,6 +625,11 @@ exports.getRegistrationRequests = async (req, res, next) => {
 // ======================================
 // APPROVE EMAIL REGISTRATION REQUEST
 // POST /api/employees/registration-requests/:requestId/approve
+//
+// Manager provides ONLY:
+// employeeId and password.
+//
+// Name, email and role come from the request.
 // ======================================
 
 exports.approveRegistrationRequest = async (req, res, next) => {
@@ -685,16 +652,23 @@ exports.approveRegistrationRequest = async (req, res, next) => {
       });
     }
 
-    const name = String(req.body.name || "").trim();
-    const employeeId = String(req.body.employeeId || "").trim();
-    const role = String(req.body.role || "").trim();
+    const employeeId = String(
+      req.body.employeeId || ""
+    ).trim();
+
     const password = String(req.body.password || "");
 
-    if (!name || !employeeId || !role || !password) {
+    if (!employeeId || !password) {
       return res.status(400).json({
         success: false,
-        message:
-          "Enter employee name, Employee ID, role and password.",
+        message: "Enter Employee ID and password.",
+      });
+    }
+
+    if (!request.name || !request.role || !request.email) {
+      return res.status(400).json({
+        success: false,
+        message: "The registration request is missing required details.",
       });
     }
 
@@ -731,13 +705,13 @@ exports.approveRegistrationRequest = async (req, res, next) => {
     }
 
     const employee = await Employee.create({
-      name,
+      name: request.name,
       email: request.email,
       employeeId,
-      role,
+      role: request.role,
       accountRole: "employee",
       approvalStatus: "approved",
-      skills: toSkills(req.body.skills),
+      skills: [],
       password: await bcrypt.hash(password, 10),
     });
 
@@ -747,7 +721,7 @@ exports.approveRegistrationRequest = async (req, res, next) => {
 
     await request.save();
 
-    logger.info("Email registration approved and employee created", {
+    logger.info("Registration approved and employee created", {
       type: "audit",
       action: "registration_approved",
       email: request.email,
