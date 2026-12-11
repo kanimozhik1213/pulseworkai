@@ -1,3 +1,4 @@
+
 const express = require("express");
 const router = express.Router();
 
@@ -13,7 +14,7 @@ const {
 // PUBLIC AUTHENTICATION ROUTES
 // ======================================
 
-// Employee registration
+// Employee registration (email only)
 router.post("/register", employeeController.registerEmployee);
 
 // Manager and Employee login
@@ -43,6 +44,7 @@ router.get(
   employeeController.getEmployees
 );
 
+// Existing pending employee routes (kept unchanged)
 router.get(
   "/pending",
   protect,
@@ -63,6 +65,38 @@ router.patch(
   managerOnly,
   employeeController.rejectEmployee
 );
+
+// ======================================
+// MANAGER: EMAIL REGISTRATION REQUESTS
+// ======================================
+
+// View email registration requests
+router.get(
+  "/registration-requests",
+  protect,
+  managerOnly,
+  employeeController.getRegistrationRequests
+);
+
+// Approve request and create employee account
+router.post(
+  "/registration-requests/:requestId/approve",
+  protect,
+  managerOnly,
+  employeeController.approveRegistrationRequest
+);
+
+// Reject email registration request
+router.patch(
+  "/registration-requests/:requestId/reject",
+  protect,
+  managerOnly,
+  employeeController.rejectRegistrationRequest
+);
+
+// ======================================
+// MANAGER: EMPLOYEE MANAGEMENT
+// ======================================
 
 router.post(
   "/",

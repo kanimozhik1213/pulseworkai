@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import api from "../../config/api";
 
@@ -130,6 +129,13 @@ const registerCss = `
   color: #ff9bb8;
 }
 
+.florals .fl-success {
+  margin: .5rem .2rem 0;
+  font-size: .85rem;
+  color: #a8e6bd;
+  line-height: 1.6;
+}
+
 .florals .fl-submit {
   display: inline-flex;
   align-items: center;
@@ -171,36 +177,15 @@ const registerCss = `
 `;
 
 function getErrorMessage(err) {
-  const responseData = err.response?.data;
-  const message = responseData?.message;
+  const message = err.response?.data?.message;
 
-  if (typeof message === "string") {
-    return message;
-  }
+  if (typeof message === "string") return message;
 
-  if (message && typeof message === "object") {
-    if (typeof message.message === "string") {
-      return message.message;
-    }
-
-    if (Array.isArray(message.failed)) {
-      return message.failed
-        .map((item) =>
-          typeof item === "string" ? item : item.message || ""
-        )
-        .filter(Boolean)
-        .join(" ");
-    }
-
-    if (typeof message.failed === "string") {
-      return message.failed;
-    }
-  }
-
-  return "Registration failed. Please check your details and try again.";
+  return "Registration request failed. Please try again.";
 }
 
 function RegisterForm({ onLogin }) {
+  const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
@@ -211,22 +196,17 @@ function RegisterForm({ onLogin }) {
     setError("");
     setSuccess("");
 
-    const form = event.currentTarget;
-    const formData = new FormData(form);
-    const data = Object.fromEntries(formData.entries());
+    const normalizedEmail = email.trim().toLowerCase();
 
-    if (
-      !data.fullName?.trim() ||
-      !data.email?.trim() ||
-      !data.password ||
-      !data.confirmPassword
-    ) {
-      setError("Please fill in all required fields.");
+    if (!normalizedEmail) {
+      setError("Please enter your email address.");
       return;
     }
 
-    if (data.password !== data.confirmPassword) {
-      setError("Passwords do not match.");
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!emailPattern.test(normalizedEmail)) {
+      setError("Please enter a valid email address.");
       return;
     }
 
@@ -234,18 +214,15 @@ function RegisterForm({ onLogin }) {
       setLoading(true);
 
       const response = await api.post("/employees/register", {
-        name: data.fullName.trim(),
-        email: data.email.trim().toLowerCase(),
-        password: data.password,
+        email: normalizedEmail,
       });
 
       setSuccess(
-        typeof response.data?.message === "string"
-          ? response.data.message
-          : "Registration submitted successfully. Please wait for manager approval."
+        response.data?.message ||
+          "Your registration request has been sent to the manager. Please wait for approval."
       );
 
-      form.reset();
+      setEmail("");
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -268,61 +245,32 @@ function RegisterForm({ onLogin }) {
           <p className="fl-eyebrow">PULSEWORKS-AI</p>
 
           <h2 className="serif mt-2 text-center">
-            Create{" "}
-            <span className="script">
-              Account
-            </span>
+            Request{" "}
+            <span className="script">Access</span>
           </h2>
 
           <p className="muted mt-3 text-center text-sm">
-            Register to get started with PulseWorks-AI.
+            Enter your email address to request an employee account.
+            The manager will review your request and create your login credentials.
           </p>
 
           <form onSubmit={handleSubmit}>
             <div>
-              <label className="fl-label">Full Name</label>
-              <input
-                name="fullName"
-                placeholder="Enter your full name"
-                className="fl-field"
-                autoComplete="name"
-                required
-              />
-            </div>
+              <label className="fl-label" htmlFor="registration-email">
+                Email Address
+              </label>
 
-            <div>
-              <label className="fl-label">Email</label>
               <input
+                id="registration-email"
                 name="email"
                 type="email"
-                placeholder="Enter your email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="Enter your email address"
                 className="fl-field"
                 autoComplete="email"
                 required
-              />
-            </div>
-
-            <div>
-              <label className="fl-label">Password</label>
-              <input
-                name="password"
-                type="password"
-                placeholder="Enter your password"
-                className="fl-field"
-                autoComplete="new-password"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="fl-label">Confirm Password</label>
-              <input
-                name="confirmPassword"
-                type="password"
-                placeholder="Confirm your password"
-                className="fl-field"
-                autoComplete="new-password"
-                required
+                disabled={loading}
               />
             </div>
 
@@ -333,7 +281,7 @@ function RegisterForm({ onLogin }) {
             )}
 
             {success && (
-              <p className="fl-error" role="status">
+              <p className="fl-success" role="status">
                 {success}
               </p>
             )}
@@ -343,7 +291,7 @@ function RegisterForm({ onLogin }) {
               className="fl-submit"
               disabled={loading}
             >
-              {loading ? "Creating Account..." : "Create Account"}
+              {loading ? "Sending Request..." : "Submit Request"}
             </button>
           </form>
 

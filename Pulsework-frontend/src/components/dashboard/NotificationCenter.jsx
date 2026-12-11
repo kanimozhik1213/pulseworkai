@@ -1,3 +1,4 @@
+
 import {
   useCallback,
   useEffect,
@@ -29,8 +30,13 @@ export default function NotificationCenter({ onOpenBoard }) {
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
+  const [panelPosition, setPanelPosition] = useState({
+    top: 0,
+    left: 0,
+  });
 
   const boxRef = useRef(null);
+  const buttonRef = useRef(null);
   const toasted = useRef(new Set());
   const known = useRef(null);
   const timers = useRef({});
@@ -108,8 +114,7 @@ export default function NotificationCenter({ onOpenBoard }) {
     }
   }, [showToast]);
 
-  // Load notifications after the effect has completed.
-  // This avoids a synchronous state update inside the effect.
+  // Load notifications and listen for new notifications.
   useEffect(() => {
     if (!role) return undefined;
 
@@ -147,12 +152,51 @@ export default function NotificationCenter({ onOpenBoard }) {
     };
   }, [role, me?.id, socket, load, showToast]);
 
-  // Close the notification panel when clicking outside.
+  // Position the dropdown inside the visible screen.
+  const updatePanelPosition = useCallback(() => {
+    if (!buttonRef.current) return;
+
+    const rect = buttonRef.current.getBoundingClientRect();
+
+    const panelWidth = Math.min(352, window.innerWidth - 24);
+    const margin = 12;
+
+    let left = rect.right - panelWidth;
+
+    // If there is not enough room on the right,
+    // position the panel towards the right side.
+    left = Math.max(
+      margin,
+      Math.min(left, window.innerWidth - panelWidth - margin)
+    );
+
+    setPanelPosition({
+      top: rect.bottom + 10,
+      left,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    updatePanelPosition();
+
+    window.addEventListener("resize", updatePanelPosition);
+    window.addEventListener("scroll", updatePanelPosition, true);
+
+    return () => {
+      window.removeEventListener("resize", updatePanelPosition);
+      window.removeEventListener("scroll", updatePanelPosition, true);
+    };
+  }, [open, updatePanelPosition]);
+
+  // Close dropdown when clicking outside.
   useEffect(() => {
     const close = (event) => {
       if (
         boxRef.current &&
-        !boxRef.current.contains(event.target)
+        !boxRef.current.contains(event.target) &&
+        !event.target.closest("[data-notification-panel]")
       ) {
         setOpen(false);
       }
@@ -165,7 +209,7 @@ export default function NotificationCenter({ onOpenBoard }) {
     };
   }, []);
 
-  // Clear toast timers when this component is removed.
+  // Clear toast timers when component is removed.
   useEffect(() => {
     return () => {
       Object.values(timers.current).forEach(clearTimeout);
@@ -221,9 +265,15 @@ export default function NotificationCenter({ onOpenBoard }) {
     <>
       <div className="relative" ref={boxRef}>
         <button
+          ref={buttonRef}
           type="button"
           className="d-btn-ghost relative !px-3"
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => {
+            if (!open) {
+              updatePanelPosition();
+            }
+            setOpen((value) => !value);
+          }}
           aria-label="Notifications"
         >
           <Bell size={17} />
@@ -234,11 +284,25 @@ export default function NotificationCenter({ onOpenBoard }) {
             </span>
           )}
         </button>
+      </div>
 
-        {open && (
+      {open &&
+        createPortal(
           <div
-            className="d-panel absolute right-0 top-full z-50 mt-2 w-[22rem] max-w-[92vw] overflow-hidden"
-            style={{ background: "rgba(18,6,15,.96)" }}
+            data-notification-panel
+            className="d-panel"
+            style={{
+              position: "fixed",
+              top: panelPosition.top,
+              left: panelPosition.left,
+              width: "min(22rem, calc(100vw - 24px))",
+              maxHeight: "min(75vh, 600px)",
+              overflow: "hidden",
+              zIndex: 10000,
+              background: "rgba(18,6,15,.97)",
+              color: "#fbeaf2",
+              boxSizing: "border-box",
+            }}
           >
             <div className="flex items-center justify-between border-b border-[rgba(243,183,211,.14)] px-4 py-3">
               <h3 className="serif text-xl font-semibold">
@@ -290,11 +354,11 @@ export default function NotificationCenter({ onOpenBoard }) {
                       />
 
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold">
+                        <span className="block text-sm font-semibold break-words">
                           {notification.title}
                         </span>
 
-                        <span className="d-muted block text-sm leading-snug">
+                        <span className="d-muted block text-sm leading-snug break-words">
                           {notification.message}
                         </span>
 
@@ -307,32 +371,17 @@ export default function NotificationCenter({ onOpenBoard }) {
                 ))}
               </ul>
             )}
-          </div>
+          </div>,
+          document.body
         )}
-      </div>
 
       {createPortal(
-        <div
-          style={{
-            position: "fixed",
-            top: 84,
-            right: 16,
-            zIndex: 9999,
-            display: "flex",
-            flexDirection: "column",
-            gap: 12,
-            width: "22rem",
-            maxWidth: "92vw",
-            pointerEvents: "none",
-            fontFamily: "'Jost', system-ui, sans-serif",
-            color: "#fbeaf2",
-          }}
-        >
+        <>
           <style>{`
             @keyframes pw-toast {
               from {
                 opacity: 0;
-                transform: translateX(28px);
+                transform: translateX(20px);
               }
               to {
                 opacity: 1;
@@ -341,62 +390,86 @@ export default function NotificationCenter({ onOpenBoard }) {
             }
           `}</style>
 
-          {toasts.map((notification) => (
-            <div
-              key={notification._id}
-              className="d-panel"
-              style={{
-                pointerEvents: "auto",
-                display: "flex",
-                alignItems: "flex-start",
-                gap: 12,
-                padding: 16,
-                background: "rgba(18,6,15,.97)",
-                border: `1px solid ${
-                  DOT[notification.type] || "#ff4d9d"
-                }`,
-                color: "#fbeaf2",
-                animation: "pw-toast .3s ease-out",
-              }}
-            >
-              <span
-                className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+          <div
+            style={{
+              position: "fixed",
+              top: 84,
+              right: 12,
+              zIndex: 9999,
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              width: "min(22rem, calc(100vw - 24px))",
+              maxHeight: "calc(100vh - 100px)",
+              overflowY: "auto",
+              pointerEvents: "none",
+              fontFamily: "'Jost', system-ui, sans-serif",
+              color: "#fbeaf2",
+              boxSizing: "border-box",
+            }}
+          >
+            {toasts.map((notification) => (
+              <div
+                key={notification._id}
+                className="d-panel"
                 style={{
-                  background:
-                    DOT[notification.type] || "#ff4d9d",
-                }}
-              />
-
-              <button
-                type="button"
-                className="min-w-0 flex-1 text-left"
-                style={{ color: "inherit" }}
-                onClick={() => {
-                  dismiss(notification._id);
-                  markRead(notification);
-                  onOpenBoard?.();
+                  pointerEvents: "auto",
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 12,
+                  padding: 16,
+                  width: "100%",
+                  boxSizing: "border-box",
+                  background: "rgba(18,6,15,.97)",
+                  border: `1px solid ${
+                    DOT[notification.type] || "#ff4d9d"
+                  }`,
+                  color: "#fbeaf2",
+                  animation: "pw-toast .3s ease-out",
                 }}
               >
-                <span className="block text-sm font-semibold">
-                  {notification.title}
-                </span>
+                <span
+                  className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{
+                    background:
+                      DOT[notification.type] || "#ff4d9d",
+                  }}
+                />
 
-                <span className="d-muted block text-sm leading-snug">
-                  {notification.message}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 text-left"
+                  style={{
+                    color: "inherit",
+                    overflowWrap: "anywhere",
+                  }}
+                  onClick={() => {
+                    dismiss(notification._id);
+                    markRead(notification);
+                    onOpenBoard?.();
+                  }}
+                >
+                  <span className="block text-sm font-semibold">
+                    {notification.title}
+                  </span>
 
-              <button
-                type="button"
-                aria-label="Dismiss"
-                className="text-[#c9a5b6] hover:text-white"
-                onClick={() => dismiss(notification._id)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          ))}
-        </div>,
+                  <span className="d-muted block text-sm leading-snug">
+                    {notification.message}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  className="shrink-0 text-[#c9a5b6] hover:text-white"
+                  onClick={() => dismiss(notification._id)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>,
         document.body
       )}
     </>

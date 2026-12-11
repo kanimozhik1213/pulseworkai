@@ -8,7 +8,7 @@ const logger = require("../config/logger");
 const { notifyAllManagers } = require("../utils/sendNotification");
 const { validatePassword } = require("../utils/passwordPolicy");
 const { byEmployeeId, cleanEmployee } = require("../utils/employeeHelpers");
-
+const RegistrationRequest = require("../models/RegistrationRequest");
 const MAX_FAILED_ATTEMPTS = 4;
 const LOCK_MINUTES = 2;
 
@@ -204,16 +204,17 @@ exports.loginEmployee = async (req, res, next) => {
 };
 
 // POST /api/employees/register
+// Employee submits email only. No Employee account is created here.
 exports.registerEmployee = async (req, res, next) => {
   try {
-    const name = String(req.body.name || "").trim();
-    const email = String(req.body.email || "").trim().toLowerCase();
-    const password = String(req.body.password || "");
+    const email = String(req.body.email || "")
+      .trim()
+      .toLowerCase();
 
-    if (!name || !email || !password) {
+    if (!email) {
       return res.status(400).json({
         success: false,
-        message: "Fill in your name, email and password.",
+        message: "Enter your email address.",
       });
     }
 
@@ -226,67 +227,87 @@ exports.registerEmployee = async (req, res, next) => {
       });
     }
 
-    if (!checkPassword(password, res)) return;
+    // An actual employee account must not register again.
+    const existingEmployee = await Employee.exists({ email });
 
-    if (await Employee.exists({ email })) {
+    if (existingEmployee) {
       return res.status(409).json({
         success: false,
-        message: "This email is already registered.",
+        message:
+          "An employee account already exists with this email. Please log in using your Employee ID.",
       });
     }
 
-    const employee = await Employee.create({
-      name,
-      email,
-      role: "",
-      accountRole: "employee",
-      approvalStatus: "pending",
-      skills: [],
-      password: await bcrypt.hash(password, 10),
-    });
+    // Do not create duplicate pending requests.
+    let registrationRequest = await RegistrationRequest.findOne({ email });
 
-    logger.info("Employee registration submitted", {
+    if (registrationRequest?.status === "pending") {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Your registration request is already waiting for manager review.",
+      });
+    }
+
+    if (registrationRequest?.status === "approved") {
+      return res.status(409).json({
+        success: false,
+        message:
+          "This email has already been approved. Please contact your manager.",
+      });
+    }
+
+    // Allow a previously rejected email to submit a fresh request.
+    if (registrationRequest) {
+      registrationRequest.status = "pending";
+      registrationRequest.reviewedBy = null;
+      registrationRequest.reviewedAt = null;
+      await registrationRequest.save();
+    } else {
+      registrationRequest = await RegistrationRequest.create({
+        email,
+        status: "pending",
+      });
+    }
+
+    // Notify all managers.
+    const managers = await Employee.find({
+      accountRole: "manager",
+    })
+      .select("_id name employeeId accountRole")
+      .lean();
+
+    const io = req.app.get("io");
+
+    if (managers.length > 0) {
+      await notifyAllManagers(io, managers, {
+        title: "New employee registration request",
+        message: `${email} has requested a PulseWorks employee account. Review the request and create the employee account if approved.`,
+        type: "employee_registered",
+      });
+    } else {
+      logger.warn("No managers found for registration notification.");
+    }
+
+    logger.info("Registration request submitted", {
       type: "audit",
-      action: "employee_register",
+      action: "registration_request",
       email,
+      requestId: String(registrationRequest._id),
       ip: req.ip,
     });
-
-    // Save a notification for every manager.
-    try {
-      const managers = await Employee.find({
-        accountRole: "manager",
-      })
-        .select("_id name employeeId accountRole")
-        .lean();
-
-      const io = req.app.get("io");
-
-      if (managers.length === 0) {
-        logger.warn("No managers found for registration notification.");
-      } else {
-        await notifyAllManagers(io, managers, {
-          title: "New employee registration",
-          message: `${name} (${email}) is waiting for Employee ID and role assignment.`,
-          type: "employee_registered",
-        });
-      }
-    } catch (notificationError) {
-      logger.error("Registration notification error", {
-        message: notificationError.message,
-      });
-    }
 
     return res.status(201).json({
       success: true,
       message:
-        "Account created successfully! Your registration request has been sent to the manager. Please wait for your Employee ID and approval.",
+        "Your registration request has been sent to the manager. Please wait while your request is reviewed.",
     });
   } catch (error) {
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
-        message: "This email or Employee ID is already registered.",
+        message:
+          "A registration request already exists for this email.",
       });
     }
 
