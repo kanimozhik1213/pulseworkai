@@ -175,7 +175,7 @@ describe("createTask", () => {
 
   it("rejects an employee that does not exist", async () => {
     Employee.findOne.mockReturnValue(select(null));
-
+    Employee.findById.mockReturnValue(select(employee));
     const res = mockRes();
 
     await controller.createTask(

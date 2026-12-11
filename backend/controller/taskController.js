@@ -23,6 +23,7 @@ const STATUS_LABEL = {
 };
 
 const MOVABLE = ["todo", "inprogress"];
+
 const ALL_STATUSES = [
   "todo",
   "inprogress",
@@ -39,7 +40,9 @@ const isManager = (user) =>
 
 const sameId = (a, b) => String(a || "") === String(b || "");
 
-const getIo = (req) => req.app.get("io");
+const getIo = (req) => {
+  return req.io || req.app?.get?.("io") || null;
+};
 
 const getUserId = (user) => user?._id || user?.id;
 
@@ -209,7 +212,7 @@ const emitTask = (io, event, task, assignee) => {
 const emitTaken = (io, task) => {
   if (!io || !task.assignedTo) return;
 
-  io.to("team").emit("task:taken", {
+  io.emit("task:taken", {
     id: String(task._id),
     assigneeId: String(task.assignedTo),
   });
@@ -544,9 +547,7 @@ exports.updateTask = async (req, res, next) => {
           });
         }
 
-        newGroup = await TaskGroup.findById(
-          req.body.assignedGroup
-        );
+        newGroup = await TaskGroup.findById(req.body.assignedGroup);
 
         if (!newGroup) {
           return res.status(404).json({
@@ -605,6 +606,16 @@ exports.updateTask = async (req, res, next) => {
       : null;
 
     emitTask(io, "task:updated", task, finalAssignee);
+
+    // Notify clients when an open task is assigned to an employee.
+    if (
+      !oldAssigneeId &&
+      task.assignedTo &&
+      !oldGroupId &&
+      !task.assignedGroup
+    ) {
+      emitTaken(io, task);
+    }
 
     logger.info("Task updated", {
       type: "audit",

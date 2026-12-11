@@ -206,58 +206,23 @@ export function AppProvider({ children }) {
   useEffect(() => {
     write(localStorage, ACT_KEY, allActivity);
   }, [allActivity]);
-
-  /* ---------- restore login from saved JWT token ---------- */
+  /* ---------- always start from login on app launch ---------- */
 
   useEffect(() => {
     let active = true;
 
-    const checkSession = async () => {
-      const token = sessionStorage.getItem(TOKEN_KEY);
-
-      if (!token) {
-        if (!active) return;
-
-        setSession({
-          role: null,
-          meId: null,
-        });
-
-        setAuthLoading(false);
-        setEmployeesLoading(false);
-        return;
-      }
-
+    const startFreshSession = async () => {
       try {
-        const response = await api.get("/employees/me");
-
-        const employeeData =
-          response.data.employee || response.data;
-
-        if (
-          !employeeData ||
-          !(employeeData._id || employeeData.id)
-        ) {
-          throw new Error("Invalid employee session.");
-        }
-
-        const employee = formatEmployee(employeeData);
-
-        if (!active) return;
-
-        setAllEmployees([employee]);
-
-        setSession({
-          role:
-            employee.accountRole === "manager"
-              ? "manager"
-              : "employee",
-          meId: employee.id,
-        });
+        await api.post("/employees/logout");
       } catch (error) {
-        if (!active) return;
-
+        console.error(
+          "Previous session cleanup:",
+          error.response?.data?.message || error.message
+        );
+      } finally {
         sessionStorage.removeItem(TOKEN_KEY);
+
+        if (!active) return;
 
         setSession({
           role: null,
@@ -268,20 +233,14 @@ export function AppProvider({ children }) {
         setAllTasks([]);
         setTaskGroups([]);
         setGroupProjects([]);
+        setProjectEmployees([]);
 
-        console.error(
-          "Session verification failed:",
-          error.response?.data?.message || error.message
-        );
-      } finally {
-        if (active) {
-          setAuthLoading(false);
-          setEmployeesLoading(false);
-        }
+        setAuthLoading(false);
+        setEmployeesLoading(false);
       }
     };
 
-    checkSession();
+    startFreshSession();
 
     return () => {
       active = false;

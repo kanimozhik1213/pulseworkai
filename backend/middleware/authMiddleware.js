@@ -14,10 +14,7 @@ const protect = async (req, res, next) => {
     let token = null;
     let expectedRole = null;
 
-    // IMPORTANT:
-    // Prefer the Bearer token sent by the frontend.
-    // This prevents an old browser cookie from overriding
-    // the currently logged-in account.
+    // Prefer Bearer token when available.
     if (bearerToken) {
       token = bearerToken;
     } else if (cookies.managerToken && cookies.employeeToken) {
@@ -34,7 +31,7 @@ const protect = async (req, res, next) => {
 
     if (!token) {
       return res.status(401).json({
-        message: "Not authorized. Please login again.",
+        message: "Not authorized. Please login.",
       });
     }
 
@@ -75,14 +72,17 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Validate cookie role only when using cookie authentication.
+    // Check that the cookie belongs to the correct account type.
     if (expectedRole && actualRole !== expectedRole) {
       return res.status(403).json({
-        message: "Account role mismatch. Please login again.",
+        message:
+          actualRole === "employee"
+            ? "Employee cookie required."
+            : "Manager cookie required.",
       });
     }
 
-    // Validate the JWT role against the database role.
+    // Verify the role stored in the JWT.
     if (
       decoded.role &&
       String(decoded.role).toLowerCase() !== actualRole

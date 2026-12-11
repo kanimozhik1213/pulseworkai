@@ -2,7 +2,7 @@
 const Notification = require("../models/Notification");
 const logger = require("../config/logger");
 
-// Create and send one notification
+// Create and send one notification.
 const sendNotification = async (io, recipient, data) => {
   try {
     if (!recipient || !data) {
@@ -33,33 +33,25 @@ const sendNotification = async (io, recipient, data) => {
       notificationData.relatedProject = data.relatedProject;
     }
 
-    // Save notification in MongoDB
+    // Save notification in MongoDB.
     const notification = await Notification.create(notificationData);
 
     const savedNotification = notification.toObject();
 
-    // Send real-time notification through Socket.IO
+    // Send the notification through Socket.IO only once.
     if (io && typeof io.to === "function") {
       const accountRole = String(
         recipient.accountRole || ""
       ).toLowerCase();
 
       if (accountRole === "manager") {
-        // Send to connected manager sockets in the managers room
+        // All connected managers receive this event once.
         io.to("managers").emit(
           "notification:new",
           savedNotification
         );
-
-        // Also send to the manager's individual room
-        if (recipient.employeeId) {
-          io.to(`employee:${recipient.employeeId}`).emit(
-            "notification:new",
-            savedNotification
-          );
-        }
       } else if (recipient.employeeId) {
-        // Send to the specific employee
+        // Send to the specific employee.
         io.to(`employee:${recipient.employeeId}`).emit(
           "notification:new",
           savedNotification
@@ -78,8 +70,7 @@ const sendNotification = async (io, recipient, data) => {
   }
 };
 
-
-// Send notification to multiple employees
+// Send notification to multiple employees.
 const notifyAllEmployees = async (io, employees, data) => {
   try {
     if (!Array.isArray(employees) || employees.length === 0) {
@@ -102,8 +93,7 @@ const notifyAllEmployees = async (io, employees, data) => {
   }
 };
 
-
-// Send notification to all managers
+// Send notification to all managers.
 const notifyAllManagers = async (io, managers, data) => {
   try {
     if (!Array.isArray(managers) || managers.length === 0) {
@@ -129,7 +119,6 @@ const notifyAllManagers = async (io, managers, data) => {
     throw error;
   }
 };
-
 
 module.exports = {
   sendNotification,

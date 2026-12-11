@@ -132,8 +132,14 @@ function EmployeeApprovals() {
   }, []);
 
   useEffect(() => {
+  const timer = window.setTimeout(() => {
     loadEmployees();
-  }, [loadEmployees]);
+  }, 0);
+
+  return () => {
+    window.clearTimeout(timer);
+  };
+}, [loadEmployees]);
 
   const updateDraft = (id, field, value) => {
     setDrafts((previous) => ({
