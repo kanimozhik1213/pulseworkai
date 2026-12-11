@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import {
   Users,
@@ -20,7 +19,6 @@ import {
 import { useApp } from "./AppContext";
 import api from "../../config/api";
 
-// GET PROJECT FROM API RESPONSE
 function getProjectFromResponse(data) {
   return (
     data?.project ||
@@ -31,7 +29,6 @@ function getProjectFromResponse(data) {
   );
 }
 
-// GET PROJECT LIST FROM API RESPONSE
 function getProjectsFromResponse(data) {
   if (Array.isArray(data)) return data;
   if (Array.isArray(data?.projects)) return data.projects;
@@ -40,7 +37,6 @@ function getProjectsFromResponse(data) {
   return [];
 }
 
-// GET ID FROM STRING OR OBJECT
 function getId(value) {
   if (!value) return "";
 
@@ -129,14 +125,10 @@ function TeamDashboardContent({ group, onBack }) {
   const [answer, setAnswer] = useState("");
   const [askingAI, setAskingAI] = useState(false);
 
-  const isManager = String(role || "").toLowerCase() === "manager";
+  const isManager = role === "manager";
   const myId = String(me?._id || me?.id || "");
 
-  // =====================================================
   // LOAD PROJECT
-  // FIX: RESOLVE THE ACTUAL MONGODB PROJECT ID
-  // =====================================================
-
   useEffect(() => {
     let cancelled = false;
 
@@ -152,41 +144,73 @@ function TeamDashboardContent({ group, onBack }) {
       setResolvedProjectId("");
 
       try {
-        const incomingId = getId(
+        /*
+          IMPORTANT ID DIFFERENCE:
+
+          TaskGroup._id = ID of the task group.
+          Project._id   = ID of the actual group project.
+
+          Never use a TaskGroup ID directly as a Project ID.
+        */
+
+        const explicitProjectId = getId(
           group.projectId ||
-          group.project?._id ||
-          group.project?.id ||
-          group._id ||
-          group.id
+            group.project?._id ||
+            group.project?.id
+        );
+
+        const selectedObjectId = getId(
+          group._id || group.id
         );
 
         const linkedTaskGroupId = getId(
           group.taskGroupId ||
-          group.taskGroup?._id ||
-          group.taskGroup?.id
+            group.taskGroup?._id ||
+            group.taskGroup?.id
         );
 
-        let project = null;
-        let actualProjectId = "";
+        /*
+          If this object is already a group Project,
+          its own ID is the real Project ID.
 
-        // STEP 1: TRY THE INCOMING ID DIRECTLY
-        if (/^[a-f\d]{24}$/i.test(incomingId)) {
+          If this object is a TaskGroup, its own ID
+          must be used only for taskGroupId matching.
+        */
+
+        const isProjectObject =
+          String(group.type || "").toLowerCase() === "group" ||
+          Boolean(group.taskGroupId || group.taskGroup);
+
+        const directProjectId =
+          explicitProjectId ||
+          (isProjectObject ? selectedObjectId : "");
+
+        let matchedProject = null;
+
+        // STEP 1: Try direct lookup only with a real Project ID.
+        if (directProjectId) {
           try {
             const directResponse = await api.get(
-              `/projects/${encodeURIComponent(incomingId)}`
+              `/projects/${encodeURIComponent(directProjectId)}`
             );
 
             const directProject = getProjectFromResponse(
               directResponse.data
             );
 
-            const directId = getId(
+            const returnedId = getId(
               directProject?._id || directProject?.id
             );
 
-            if (directProject && directId) {
-              project = directProject;
-              actualProjectId = directId;
+            if (
+              directProject &&
+              returnedId === directProjectId &&
+              (
+                !directProject.type ||
+                String(directProject.type).toLowerCase() === "group"
+              )
+            ) {
+              matchedProject = directProject;
             }
           } catch (directError) {
             console.warn(
@@ -196,10 +220,9 @@ function TeamDashboardContent({ group, onBack }) {
           }
         }
 
-        // STEP 2: SEARCH THE PROJECT LIST
-        if (!project) {
+        // STEP 2: Get all projects from the backend.
+        if (!matchedProject) {
           const listResponse = await api.get("/projects");
-
           const projects = getProjectsFromResponse(
             listResponse.data
           );
@@ -210,110 +233,107 @@ function TeamDashboardContent({ group, onBack }) {
             );
           }
 
-          // Match using project ID.
-          let matchedProject = projects.find((item) => {
-            const projectId = getId(item._id || item.id);
-
+          const groupProjects = projects.filter((project) => {
             return (
-              projectId &&
-              incomingId &&
-              projectId === incomingId
+              !project.type ||
+              String(project.type).toLowerCase() === "group"
             );
           });
 
-          // Match using linked project ID.
-          if (!matchedProject && group.projectId) {
-            const linkedProjectId = getId(
-              group.projectId ||
-              group.project?._id ||
-              group.project?.id
-            );
-
-            matchedProject = projects.find((item) => {
+          // STEP 3: Match using the actual Project ID.
+          if (directProjectId) {
+            matchedProject = groupProjects.find((project) => {
               return (
-                getId(item._id || item.id) === linkedProjectId
+                getId(project._id || project.id) ===
+                directProjectId
               );
             });
           }
 
-          // Match using task group ID if the backend provides it.
-          if (!matchedProject && linkedTaskGroupId) {
-            matchedProject = projects.find((item) => {
+          // STEP 4: Match using the TaskGroup ID.
+          if (!matchedProject) {
+            const possibleTaskGroupIds = [
+              selectedObjectId,
+              linkedTaskGroupId,
+            ].filter(Boolean);
+
+            matchedProject = groupProjects.find((project) => {
               const projectTaskGroupId = getId(
-                item.taskGroupId ||
-                item.taskGroup?._id ||
-                item.taskGroup?.id
+                project.taskGroupId ||
+                  project.taskGroup?._id ||
+                  project.taskGroup?.id
               );
 
-              return projectTaskGroupId === linkedTaskGroupId;
+              return (
+                projectTaskGroupId &&
+                possibleTaskGroupIds.includes(projectTaskGroupId)
+              );
             });
           }
 
-          // Match using the unique project name.
+          // STEP 5: Match by name only if the name is unique.
           if (!matchedProject && group.name) {
             const projectName = String(group.name)
               .trim()
               .toLowerCase();
 
-            const matchingProjects = projects.filter((item) => {
-              return (
-                String(item.name || "")
+            const matchingProjects = groupProjects.filter(
+              (project) =>
+                String(project.name || "")
                   .trim()
                   .toLowerCase() === projectName
-              );
-            });
+            );
 
             if (matchingProjects.length === 1) {
               matchedProject = matchingProjects[0];
             } else if (matchingProjects.length > 1) {
               throw new Error(
-                "Multiple projects have the same name. Please check the project ID."
+                "Multiple projects have the same name. Please identify the correct project."
               );
             }
           }
 
           if (!matchedProject) {
             console.error("Selected group:", group);
-            console.error("Projects from backend:", projects);
+
+            console.error(
+              "Projects returned by backend:",
+              projects
+            );
+
+            console.error("Selected object ID:", selectedObjectId);
+            console.error("Explicit project ID:", explicitProjectId);
+            console.error("Linked TaskGroup ID:", linkedTaskGroupId);
 
             throw new Error(
-              "Project not found. Unable to identify the correct project."
+              "Project not found for this group. Check whether taskGroupId is saved correctly in the Project document."
             );
           }
-
-          actualProjectId = getId(
-            matchedProject._id || matchedProject.id
-          );
-
-          if (!actualProjectId) {
-            throw new Error(
-              "The matched project does not have a valid MongoDB ID."
-            );
-          }
-
-          // FETCH COMPLETE PROJECT DETAILS
-          const detailsResponse = await api.get(
-            `/projects/${encodeURIComponent(actualProjectId)}`
-          );
-
-          project = getProjectFromResponse(
-            detailsResponse.data
-          );
         }
 
-        if (!project) {
-          throw new Error(
-            "The backend did not return valid project details."
-          );
-        }
-
-        actualProjectId = getId(
-          project._id || project.id
-        ) || actualProjectId;
+        // STEP 6: Get the actual MongoDB Project ID.
+        const actualProjectId = getId(
+          matchedProject._id || matchedProject.id
+        );
 
         if (!actualProjectId) {
           throw new Error(
-            "The project MongoDB ID is missing."
+            "The matched project does not contain a valid MongoDB ID."
+          );
+        }
+
+        // STEP 7: Fetch complete project details.
+        const projectResponse = await api.get(
+          `/projects/${encodeURIComponent(actualProjectId)}`
+        );
+
+        const project = getProjectFromResponse(
+          projectResponse.data
+        );
+
+        if (!project || !getId(project._id || project.id)) {
+          throw new Error(
+            "The backend did not return valid project details."
           );
         }
 
@@ -339,8 +359,8 @@ function TeamDashboardContent({ group, onBack }) {
 
           setError(
             err.response?.data?.message ||
-            err.message ||
-            "Unable to load this project."
+              err.message ||
+              "Unable to load this project."
           );
         }
       } finally {
@@ -358,15 +378,16 @@ function TeamDashboardContent({ group, onBack }) {
   }, [
     initialGroupId,
     group?.projectId,
+    group?.project?._id,
+    group?.project?.id,
     group?.taskGroupId,
+    group?.taskGroup?._id,
+    group?.taskGroup?.id,
     group?.name,
     group?.type,
   ]);
 
-  // =====================================================
   // LOAD PROJECT REPORTS
-  // =====================================================
-
   const loadReports = async () => {
     if (!resolvedProjectId) return;
 
@@ -386,7 +407,7 @@ function TeamDashboardContent({ group, onBack }) {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        "Unable to load project reports."
+          "Unable to load project reports."
       );
     } finally {
       setLoadingReports(false);
@@ -409,10 +430,9 @@ function TeamDashboardContent({ group, onBack }) {
 
         if (cancelled) return;
 
-        const files =
-          response.data?.reports ||
-          response.data?.files ||
-          [];
+        const data = response.data;
+
+        const files = data?.reports || data?.files || [];
 
         setReports(Array.isArray(files) ? files : []);
       } catch (err) {
@@ -438,10 +458,7 @@ function TeamDashboardContent({ group, onBack }) {
 
   const currentProject = projectData || group;
 
-  // =====================================================
   // TEAM MEMBERS
-  // =====================================================
-
   const members = (currentProject.members || [])
     .map((member) => {
       const id = getId(member);
@@ -455,10 +472,7 @@ function TeamDashboardContent({ group, onBack }) {
     })
     .filter(Boolean);
 
-  // =====================================================
   // TASK PROGRESS
-  // =====================================================
-
   const completedTasks = teamTasks.filter(
     (task) => normalizeStatus(task.status) === "done"
   ).length;
@@ -497,18 +511,13 @@ function TeamDashboardContent({ group, onBack }) {
       return {
         ...previous,
         assignedTo: exists
-          ? previous.assignedTo.filter(
-              (id) => id !== employeeId
-            )
+          ? previous.assignedTo.filter((id) => id !== employeeId)
           : [...previous.assignedTo, employeeId],
       };
     });
   };
 
-  // =====================================================
   // REFRESH PROJECT
-  // =====================================================
-
   const refreshProject = async () => {
     if (!resolvedProjectId) {
       throw new Error("The confirmed project ID is missing.");
@@ -521,9 +530,7 @@ function TeamDashboardContent({ group, onBack }) {
     const project = getProjectFromResponse(response.data);
 
     if (!project || !getId(project._id || project.id)) {
-      throw new Error(
-        "Unable to retrieve the updated project."
-      );
+      throw new Error("Unable to retrieve the updated project.");
     }
 
     setProjectData(project);
@@ -543,32 +550,15 @@ function TeamDashboardContent({ group, onBack }) {
     return project;
   };
 
-  // =====================================================
   // CREATE TEAM TASK
-  // =====================================================
-
   const createTeamTask = async (event) => {
     event.preventDefault();
 
     setError("");
     setSuccess("");
 
-    if (!isManager) {
-      setError(
-        "Only the manager can create team tasks."
-      );
-      return;
-    }
-
-    if (loadingProject) {
-      setError("Please wait until the project finishes loading.");
-      return;
-    }
-
     if (!resolvedProjectId) {
-      setError(
-        "The correct project ID is not available. Please refresh the page."
-      );
+      setError("The correct project ID is not available yet.");
       return;
     }
 
@@ -578,31 +568,22 @@ function TeamDashboardContent({ group, onBack }) {
     }
 
     if (!taskForm.assignedTo.length) {
-      setError(
-        "Please assign this task to at least one team member."
-      );
+      setError("Please assign this task to at least one team member.");
       return;
     }
 
     setSavingTask(true);
 
     try {
-      const payload = {
-        title: taskForm.title.trim(),
-        description: taskForm.description.trim(),
-        priority: taskForm.priority,
-        dueDate: taskForm.dueDate || null,
-        assignedTo: taskForm.assignedTo,
-      };
-
-      const response = await api.post(
+      await api.post(
         `/projects/${encodeURIComponent(resolvedProjectId)}/tasks`,
-        payload
-      );
-
-      console.log(
-        "Team task creation response:",
-        response.data
+        {
+          title: taskForm.title.trim(),
+          description: taskForm.description.trim(),
+          priority: taskForm.priority,
+          dueDate: taskForm.dueDate || null,
+          assignedTo: taskForm.assignedTo,
+        }
       );
 
       await refreshProject();
@@ -616,27 +597,19 @@ function TeamDashboardContent({ group, onBack }) {
       });
 
       setShowTaskForm(false);
-
-      setSuccess(
-        "Team task created and assigned successfully."
-      );
+      setSuccess("Team task created and assigned successfully.");
     } catch (err) {
-      console.error("Team task creation error:", err);
-
       setError(
         err.response?.data?.message ||
-        err.message ||
-        "Unable to create team task."
+          err.message ||
+          "Unable to create team task."
       );
     } finally {
       setSavingTask(false);
     }
   };
 
-  // =====================================================
   // UPDATE TASK STATUS
-  // =====================================================
-
   const updateTaskStatus = async (task, status) => {
     const taskId = task._id || task.id;
 
@@ -661,18 +634,15 @@ function TeamDashboardContent({ group, onBack }) {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        err.message ||
-        "Unable to update task status."
+          err.message ||
+          "Unable to update task status."
       );
     } finally {
       setBusyId("");
     }
   };
 
-  // =====================================================
   // UPDATE MILESTONE
-  // =====================================================
-
   const toggleMilestone = async (milestone) => {
     if (isManager) return;
 
@@ -698,18 +668,15 @@ function TeamDashboardContent({ group, onBack }) {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        err.message ||
-        "Unable to update milestone."
+          err.message ||
+          "Unable to update milestone."
       );
     } finally {
       setBusyId("");
     }
   };
 
-  // =====================================================
   // GET ASSIGNEE NAMES
-  // =====================================================
-
   const getAssigneeNames = (task) => {
     return (task.assignedTo || [])
       .map((person) => {
@@ -729,10 +696,7 @@ function TeamDashboardContent({ group, onBack }) {
       .join(", ");
   };
 
-  // =====================================================
   // CHECK WHETHER CURRENT EMPLOYEE CAN UPDATE TASK
-  // =====================================================
-
   const canUpdateTask = (task) => {
     if (isManager) return false;
 
@@ -741,10 +705,7 @@ function TeamDashboardContent({ group, onBack }) {
     });
   };
 
-  // =====================================================
   // UPLOAD PROJECT REPORT
-  // =====================================================
-
   const uploadProjectReport = async (event) => {
     event.preventDefault();
 
@@ -782,19 +743,13 @@ function TeamDashboardContent({ group, onBack }) {
         fileName.endsWith(extension)
       )
     ) {
-      setError(
-        "Please upload a PDF, DOC, DOCX or TXT file."
-      );
+      setError("Please upload a PDF, DOC, DOCX or TXT file.");
       return;
     }
 
     const formData = new FormData();
 
-    formData.append(
-      "file",
-      actualFile,
-      actualFile.name
-    );
+    formData.append("file", actualFile, actualFile.name);
 
     setUploadingReport(true);
 
@@ -817,32 +772,25 @@ function TeamDashboardContent({ group, onBack }) {
 
       await loadReports();
 
-      setSuccess(
-        "Project report uploaded successfully."
-      );
+      setSuccess("Project report uploaded successfully.");
     } catch (err) {
       console.error("Project report upload error:", err);
 
       setError(
         err.response?.data?.message ||
-        "Unable to upload the report. Please check the backend."
+          "Unable to upload the report. Please check the backend."
       );
     } finally {
       setUploadingReport(false);
     }
   };
 
-  // =====================================================
   // ASK REPORT AI
-  // =====================================================
-
   const askReportAI = async (event) => {
     event.preventDefault();
 
     if (!selectedReport || !question.trim()) {
-      setError(
-        "Select a report and enter your question."
-      );
+      setError("Select a report and enter your question.");
       return;
     }
 
@@ -861,23 +809,20 @@ function TeamDashboardContent({ group, onBack }) {
 
       setAnswer(
         response.data?.answer ||
-        response.data?.message ||
-        "The AI did not return an answer."
+          response.data?.message ||
+          "The AI did not return an answer."
       );
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        "Unable to get an AI answer."
+          "Unable to get an AI answer."
       );
     } finally {
       setAskingAI(false);
     }
   };
 
-  // =====================================================
   // TASK STATUS CARD
-  // =====================================================
-
   const renderTaskStatusCard = (title, tasks, icon, color) => (
     <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
       <div className="flex items-center justify-between gap-2">
@@ -891,10 +836,7 @@ function TeamDashboardContent({ group, onBack }) {
     </div>
   );
 
-  // =====================================================
   // TASK LIST FOR MY PROGRESS
-  // =====================================================
-
   const renderProgressTasks = (tasks, title, emptyText) => (
     <div className="space-y-3">
       <h3 className="font-semibold">{title}</h3>
@@ -915,18 +857,14 @@ function TeamDashboardContent({ group, onBack }) {
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="font-semibold">
-                    {task.title}
-                  </p>
+                  <p className="font-semibold">{task.title}</p>
 
                   <p className="d-muted mt-1 text-sm">
-                    {task.description ||
-                      "No description provided."}
+                    {task.description || "No description provided."}
                   </p>
 
                   <p className="d-muted mt-2 text-xs">
-                    Assigned:{" "}
-                    {getAssigneeNames(task) || "Not assigned"}
+                    Assigned: {getAssigneeNames(task) || "Not assigned"}
                   </p>
                 </div>
 
@@ -945,16 +883,9 @@ function TeamDashboardContent({ group, onBack }) {
     </div>
   );
 
-  // =====================================================
-  // USER INTERFACE
-  // =====================================================
-
   return (
     <div className="space-y-6">
-      <button
-        onClick={onBack}
-        className="d-btn-ghost"
-      >
+      <button onClick={onBack} className="d-btn-ghost">
         <ArrowLeft size={16} />
         Back to Group Projects
       </button>
@@ -1010,10 +941,7 @@ function TeamDashboardContent({ group, onBack }) {
 
         <div className="mt-6">
           <div className="mb-2 flex justify-between text-sm">
-            <span className="d-muted">
-              Project completion
-            </span>
-
+            <span className="d-muted">Project completion</span>
             <span>{progress}%</span>
           </div>
 
@@ -1029,10 +957,7 @@ function TeamDashboardContent({ group, onBack }) {
       {/* TEAM MEMBERS */}
       <section className="d-panel p-6">
         <div className="mb-5 flex items-center gap-2">
-          <Users
-            size={20}
-            className="text-[#f3b7d3]"
-          />
+          <Users size={20} className="text-[#f3b7d3]" />
 
           <h2 className="serif text-2xl font-semibold">
             Team Members
@@ -1045,9 +970,7 @@ function TeamDashboardContent({ group, onBack }) {
               key={member._id || member.id}
               className="rounded-2xl bg-white/5 p-4"
             >
-              <p className="font-semibold">
-                {member.name}
-              </p>
+              <p className="font-semibold">{member.name}</p>
 
               <p className="d-muted mt-1 text-xs">
                 {member.employeeId || member.id}
@@ -1074,9 +997,7 @@ function TeamDashboardContent({ group, onBack }) {
             <button
               onClick={() => setActiveTab("tasks")}
               className={
-                activeTab === "tasks"
-                  ? "d-btn"
-                  : "d-btn-ghost"
+                activeTab === "tasks" ? "d-btn" : "d-btn-ghost"
               }
             >
               Tasks
@@ -1085,9 +1006,7 @@ function TeamDashboardContent({ group, onBack }) {
             <button
               onClick={() => setActiveTab("milestones")}
               className={
-                activeTab === "milestones"
-                  ? "d-btn"
-                  : "d-btn-ghost"
+                activeTab === "milestones" ? "d-btn" : "d-btn-ghost"
               }
             >
               My Progress
@@ -1096,9 +1015,7 @@ function TeamDashboardContent({ group, onBack }) {
             <button
               onClick={() => setActiveTab("reports")}
               className={
-                activeTab === "reports"
-                  ? "d-btn"
-                  : "d-btn-ghost"
+                activeTab === "reports" ? "d-btn" : "d-btn-ghost"
               }
             >
               Project Reports
@@ -1124,7 +1041,6 @@ function TeamDashboardContent({ group, onBack }) {
             {isManager && (
               <div className="flex justify-end">
                 <button
-                  type="button"
                   onClick={() => {
                     setShowTaskForm((value) => !value);
                     setError("");
@@ -1138,9 +1054,7 @@ function TeamDashboardContent({ group, onBack }) {
                     <Plus size={16} />
                   )}
 
-                  {showTaskForm
-                    ? "Close"
-                    : "Add Team Task"}
+                  {showTaskForm ? "Close" : "Add Team Task"}
                 </button>
               </div>
             )}
@@ -1228,10 +1142,7 @@ function TeamDashboardContent({ group, onBack }) {
 
                   <div className="grid gap-2 sm:grid-cols-2">
                     {members.map((member) => {
-                      const id = String(
-                        member._id || member.id
-                      );
-
+                      const id = String(member._id || member.id);
                       const selected =
                         taskForm.assignedTo.includes(id);
 
@@ -1243,9 +1154,7 @@ function TeamDashboardContent({ group, onBack }) {
                           <input
                             type="checkbox"
                             checked={selected}
-                            onChange={() =>
-                              toggleAssignee(id)
-                            }
+                            onChange={() => toggleAssignee(id)}
                           />
 
                           <span>
@@ -1270,23 +1179,16 @@ function TeamDashboardContent({ group, onBack }) {
                     loadingProject ||
                     !resolvedProjectId
                   }
-                  className="d-btn disabled:cursor-not-allowed disabled:opacity-50"
+                  className="d-btn"
                 >
                   {savingTask ? (
-                    <Loader2
-                      size={16}
-                      className="animate-spin"
-                    />
+                    <Loader2 size={16} className="animate-spin" />
                   ) : (
                     <Plus size={16} />
                   )}
 
                   {savingTask
                     ? "Creating..."
-                    : loadingProject
-                    ? "Loading project..."
-                    : !resolvedProjectId
-                    ? "Project not ready"
                     : "Create Team Task"}
                 </button>
               </form>
@@ -1376,7 +1278,6 @@ function TeamDashboardContent({ group, onBack }) {
                         {TASK_STATUSES.map((item) => (
                           <button
                             key={item.value}
-                            type="button"
                             disabled={
                               busy || status === item.value
                             }
@@ -1424,11 +1325,7 @@ function TeamDashboardContent({ group, onBack }) {
 
             {loadingProject ? (
               <div className="flex items-center justify-center gap-2 py-8">
-                <Loader2
-                  size={20}
-                  className="animate-spin"
-                />
-
+                <Loader2 size={20} className="animate-spin" />
                 <span className="d-muted">
                   Loading progress...
                 </span>
@@ -1439,30 +1336,21 @@ function TeamDashboardContent({ group, onBack }) {
                   {renderTaskStatusCard(
                     "To Do",
                     todoTasks,
-                    <Circle
-                      size={20}
-                      className="text-gray-400"
-                    />,
+                    <Circle size={20} className="text-gray-400" />,
                     "text-gray-300"
                   )}
 
                   {renderTaskStatusCard(
                     "In Progress",
                     inProgressTasks,
-                    <Clock
-                      size={20}
-                      className="text-yellow-400"
-                    />,
+                    <Clock size={20} className="text-yellow-400" />,
                     "text-yellow-400"
                   )}
 
                   {renderTaskStatusCard(
                     "In Review",
                     reviewTasks,
-                    <ClipboardList
-                      size={20}
-                      className="text-blue-400"
-                    />,
+                    <ClipboardList size={20} className="text-blue-400" />,
                     "text-blue-400"
                   )}
 
@@ -1582,7 +1470,6 @@ function TeamDashboardContent({ group, onBack }) {
 
                           {!isManager && (
                             <button
-                              type="button"
                               className="d-btn"
                               disabled={busy}
                               onClick={() =>
