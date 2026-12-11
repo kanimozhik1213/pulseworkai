@@ -671,7 +671,7 @@ export function AppProvider({ children }) {
     }
 
     const selectedGroup = taskGroups.find(
-      (group) => String(group.id) === taskGroupId
+      (group) => String(group._id || group.id) === taskGroupId
     );
 
     if (!selectedGroup) {
@@ -747,6 +747,66 @@ export function AppProvider({ children }) {
         message: apiMessage(
           error,
           "Unable to create group project."
+        ),
+      };
+    }
+  };
+
+  /* ---------- link existing group project to a task group: manager only ---------- */
+
+  const linkGroupProject = async (projectId, taskGroupId) => {
+    if (role !== "manager") {
+      return {
+        success: false,
+        message: "Only the manager can link group projects.",
+      };
+    }
+
+    const cleanProjectId = String(projectId || "").trim();
+    const cleanGroupId = String(taskGroupId || "").trim();
+
+    if (!cleanProjectId || !cleanGroupId) {
+      return {
+        success: false,
+        message: "Project ID and Task Group ID are required.",
+      };
+    }
+
+    try {
+      const response = await api.put(
+        `/projects/${encodeURIComponent(cleanProjectId)}`,
+        { taskGroupId: cleanGroupId }
+      );
+
+      const projectData = response.data?.project || response.data;
+      const savedProject = projectData?._id || projectData?.id
+        ? formatProject(projectData)
+        : null;
+
+      if (savedProject) {
+        setGroupProjects((previous) => [
+          savedProject,
+          ...previous.filter(
+            (project) => String(project.id) !== String(savedProject.id)
+          ),
+        ]);
+      } else {
+        await loadGroupProjects();
+      }
+
+      setProjectsError("");
+
+      return {
+        success: true,
+        project: savedProject,
+        message: "Group project linked to task group successfully.",
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: apiMessage(
+          error,
+          "Unable to link group project."
         ),
       };
     }
@@ -2107,6 +2167,7 @@ export function AppProvider({ children }) {
         projectsError,
         projectEmployees,
         createGroupProject,
+        linkGroupProject,
 
         getGroupProjectById,
         getProjectById: getGroupProjectById,

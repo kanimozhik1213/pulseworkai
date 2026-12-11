@@ -16,6 +16,8 @@ import {
   Trash2,
   Pencil,
   Clock,
+  FolderKanban,
+  Link2,
 } from "lucide-react";
 
 import { useApp } from "./AppContext";
@@ -47,6 +49,35 @@ function getId(value) {
   }
 
   return String(value);
+}
+
+function getProjectTaskGroupId(project) {
+  return getId(
+    project?.taskGroupId ||
+      project?.taskGroup?._id ||
+      project?.taskGroup?.id
+  );
+}
+
+function getUniqueSortedIds(list) {
+  return [
+    ...new Set(
+      (Array.isArray(list) ? list : [])
+        .map(getId)
+        .filter(Boolean)
+    ),
+  ].sort();
+}
+
+function hasSameMemberIds(projectMembers, groupMembers) {
+  const projectIds = getUniqueSortedIds(projectMembers);
+  const groupIds = getUniqueSortedIds(groupMembers);
+
+  if (projectIds.length < 2 || projectIds.length !== groupIds.length) {
+    return false;
+  }
+
+  return projectIds.every((id, index) => id === groupIds[index]);
 }
 
 const TASK_STATUSES = [
@@ -89,7 +120,14 @@ export default function TeamDashboard({ group, onBack }) {
 }
 
 function TeamDashboardContent({ group, onBack }) {
-  const { employees = [], role, me } = useApp();
+  const {
+    employees = [],
+    role,
+    me,
+    createGroupProject,
+    linkGroupProject,
+    reloadGroupProjects,
+  } = useApp();
 
   const initialGroupId = group?._id || group?.id || "";
 
@@ -100,6 +138,19 @@ function TeamDashboardContent({ group, onBack }) {
   const [loadingProject, setLoadingProject] = useState(true);
 
   const [resolvedProjectId, setResolvedProjectId] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [linkedProjects, setLinkedProjects] = useState([]);
+  const [unlinkedProjects, setUnlinkedProjects] = useState([]);
+  const [needsProjectSetup, setNeedsProjectSetup] = useState(false);
+
+  const [setupName, setSetupName] = useState(() => group?.name || "");
+  const [setupDescription, setSetupDescription] = useState("");
+  const [setupDueDate, setSetupDueDate] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [linkProjectId, setLinkProjectId] = useState("");
+  const [linkingProject, setLinkingProject] = useState(false);
+  const [setupError, setSetupError] = useState("");
+
   const [projectData, setProjectData] = useState(group || null);
   const [milestones, setMilestones] = useState(group?.milestones || []);
   const [teamTasks, setTeamTasks] = useState(group?.teamTasks || []);
@@ -146,6 +197,11 @@ function TeamDashboardContent({ group, onBack }) {
   );
   const groupName = group?.name || "";
   const groupType = group?.type || "";
+  const isProjectObject =
+    String(groupType).toLowerCase() === "group" ||
+    Boolean(linkedTaskGroupId) ||
+    Boolean(explicitProjectId);
+  const groupMemberSignature = getUniqueSortedIds(group?.members).join(",");
 
   // LOAD PROJECT
   useEffect(() => {
@@ -160,6 +216,8 @@ function TeamDashboardContent({ group, onBack }) {
 
       setLoadingProject(true);
       setError("");
+      setSetupError("");
+      setNeedsProjectSetup(false);
       setResolvedProjectId("");
 
       try {
@@ -182,15 +240,14 @@ function TeamDashboardContent({ group, onBack }) {
           must be used only for taskGroupId matching.
         */
 
-        const isProjectObject =
-          String(groupType).toLowerCase() === "group" ||
-          Boolean(linkedTaskGroupId);
-
         const directProjectId =
+          selectedProjectId ||
           explicitProjectId ||
           (isProjectObject ? selectedObjectId : "");
 
         let matchedProject = null;
+        let taskGroupMatches = [];
+        let unlinkedGroupProjects = [];
 
         // STEP 1: Try direct lookup only with a real Project ID.
         if (directProjectId) {
@@ -225,18 +282,12 @@ function TeamDashboardContent({ group, onBack }) {
           }
         }
 
-        // STEP 2: Get all projects from the backend.
-        if (!matchedProject) {
+        // STEP 2: Fetch projects when opened via TaskGroup or when direct lookup missed.
+        if (!matchedProject || !isProjectObject) {
           const listResponse = await api.get("/projects");
           const projects = getProjectsFromResponse(
             listResponse.data
           );
-
-          if (!projects.length) {
-            throw new Error(
-              "No Group Projects exist yet. Create a Group Project and link it to this Task Group."
-            );
-          }
 
           const groupProjects = projects.filter((project) => {
             return (
@@ -245,8 +296,25 @@ function TeamDashboardContent({ group, onBack }) {
             );
           });
 
+          unlinkedGroupProjects = groupProjects.filter(
+            (project) => !getProjectTaskGroupId(project)
+          );
+
+          const possibleTaskGroupIds = [
+            !isProjectObject ? selectedObjectId : "",
+            linkedTaskGroupId,
+          ].filter(Boolean);
+
+          taskGroupMatches = groupProjects.filter((project) => {
+            const projectTaskGroupId = getProjectTaskGroupId(project);
+            return (
+              projectTaskGroupId &&
+              possibleTaskGroupIds.includes(projectTaskGroupId)
+            );
+          });
+
           // STEP 3: Match using the actual Project ID.
-          if (directProjectId) {
+          if (!matchedProject && directProjectId) {
             matchedProject = groupProjects.find((project) => {
               return (
                 getId(project._id || project.id) ===
@@ -256,52 +324,63 @@ function TeamDashboardContent({ group, onBack }) {
           }
 
           // STEP 4: Match using the TaskGroup ID.
-          if (!matchedProject) {
-            const possibleTaskGroupIds = [
-              selectedObjectId,
-              linkedTaskGroupId,
-            ].filter(Boolean);
-
-            matchedProject = groupProjects.find((project) => {
-              const projectTaskGroupId = getId(
-                project.taskGroupId ||
-                  project.taskGroup?._id ||
-                  project.taskGroup?.id
-              );
-
-              return (
-                projectTaskGroupId &&
-                possibleTaskGroupIds.includes(projectTaskGroupId)
-              );
-            });
+          if (!matchedProject && taskGroupMatches.length > 0) {
+            matchedProject = taskGroupMatches[0];
           }
 
-          // STEP 5: Match by name only if the name is unique.
-          if (!matchedProject && groupName) {
-            const projectName = String(groupName)
-              .trim()
-              .toLowerCase();
+          // STEP 5: Fallback for legacy unlinked projects matching by unique name or exact member set.
+          if (!matchedProject && !isProjectObject) {
+            if (groupName) {
+              const targetName = String(groupName)
+                .trim()
+                .toLowerCase();
 
-            const matchingProjects = groupProjects.filter(
-              (project) =>
-                String(project.name || "")
-                  .trim()
-                  .toLowerCase() === projectName
-            );
-
-            if (matchingProjects.length === 1) {
-              matchedProject = matchingProjects[0];
-            } else if (matchingProjects.length > 1) {
-              throw new Error(
-                "Multiple projects have the same name. Please identify the correct project."
+              const nameMatches = unlinkedGroupProjects.filter(
+                (project) =>
+                  String(project.name || "")
+                    .trim()
+                    .toLowerCase() === targetName
               );
+
+              if (nameMatches.length === 1) {
+                matchedProject = nameMatches[0];
+              }
+            }
+
+            if (!matchedProject && groupMemberSignature) {
+              const groupMemberIds = groupMemberSignature.split(",");
+              const memberMatches = unlinkedGroupProjects.filter((project) =>
+                hasSameMemberIds(project.members, groupMemberIds)
+              );
+
+              if (memberMatches.length === 1) {
+                matchedProject = memberMatches[0];
+              }
             }
           }
 
           if (!matchedProject) {
-            throw new Error(
-              "No Group Project is linked to this Task Group yet. Create a Group Project in Group Projects first."
+            if (isProjectObject) {
+              throw new Error("Unable to load this Group Project.");
+            }
+
+            if (cancelled) return;
+
+            setLinkedProjects([]);
+            setUnlinkedProjects(unlinkedGroupProjects);
+            setLinkProjectId(
+              unlinkedGroupProjects[0]
+                ? getId(
+                    unlinkedGroupProjects[0]._id ||
+                      unlinkedGroupProjects[0].id
+                  )
+                : ""
             );
+            setNeedsProjectSetup(true);
+            setProjectData(null);
+            setMilestones([]);
+            setTeamTasks([]);
+            return;
           }
         }
 
@@ -333,6 +412,9 @@ function TeamDashboardContent({ group, onBack }) {
 
         if (cancelled) return;
 
+        setNeedsProjectSetup(false);
+        setLinkedProjects(taskGroupMatches);
+        setUnlinkedProjects(unlinkedGroupProjects);
         setResolvedProjectId(actualProjectId);
         setProjectData(project);
 
@@ -375,6 +457,9 @@ function TeamDashboardContent({ group, onBack }) {
     linkedTaskGroupId,
     groupName,
     groupType,
+    isProjectObject,
+    selectedProjectId,
+    groupMemberSignature,
   ]);
 
   // LOAD PROJECT REPORTS
@@ -859,6 +944,168 @@ function TeamDashboardContent({ group, onBack }) {
     }
   };
 
+  // CREATE OR LINK GROUP PROJECT FOR THIS TASK GROUP
+  const applyLoadedProject = (project) => {
+    const projectId = getId(project?._id || project?.id);
+    if (!project || !projectId) return;
+
+    setNeedsProjectSetup(false);
+    setResolvedProjectId(projectId);
+    setSelectedProjectId(projectId);
+    setProjectData(project);
+    setMilestones(
+      Array.isArray(project.milestones) ? project.milestones : []
+    );
+    setTeamTasks(
+      Array.isArray(project.teamTasks) ? project.teamTasks : []
+    );
+    setLinkedProjects((previous) => [
+      project,
+      ...previous.filter((item) => getId(item._id || item.id) !== projectId),
+    ]);
+    setUnlinkedProjects((previous) =>
+      previous.filter((item) => getId(item._id || item.id) !== projectId)
+    );
+  };
+
+  const handleCreateLinkedProject = async (event) => {
+    event.preventDefault();
+    if (!isManager || creatingProject) return;
+
+    setSetupError("");
+    setError("");
+    setSuccess("");
+
+    const trimmedName = String(setupName || "").trim();
+    if (trimmedName.length < 3) {
+      setSetupError("Project name must contain at least 3 characters.");
+      return;
+    }
+
+    const memberIds = getUniqueSortedIds(group?.members);
+    if (memberIds.length < 2) {
+      setSetupError(
+        "This Task Group must have at least 2 members to create a Group Project."
+      );
+      return;
+    }
+
+    setCreatingProject(true);
+
+    try {
+      let createdProject = null;
+
+      if (typeof createGroupProject === "function") {
+        const result = await createGroupProject({
+          name: trimmedName,
+          description: setupDescription.trim(),
+          type: "group",
+          taskGroupId: initialGroupId,
+          memberIds,
+          dueDate: setupDueDate || "",
+        });
+
+        if (!result?.success || !result.project) {
+          throw new Error(
+            result?.message || "Unable to create Group Project."
+          );
+        }
+
+        createdProject = result.project;
+      } else {
+        const response = await api.post("/projects", {
+          name: trimmedName,
+          description: setupDescription.trim(),
+          type: "group",
+          taskGroupId: initialGroupId,
+          memberIds,
+          dueDate: setupDueDate || "",
+        });
+        createdProject = getProjectFromResponse(response.data);
+      }
+
+      const newProjectId = getId(createdProject?._id || createdProject?.id);
+      if (!newProjectId) {
+        throw new Error("The server did not return the created project ID.");
+      }
+
+      const detailRes = await api.get(
+        `/projects/${encodeURIComponent(newProjectId)}`
+      );
+      const fullProject =
+        getProjectFromResponse(detailRes.data) || createdProject;
+
+      applyLoadedProject(fullProject);
+      setSetupDescription("");
+      setSetupDueDate("");
+      setSuccess("Group Project created and linked to this Task Group.");
+
+      if (typeof reloadGroupProjects === "function") {
+        await reloadGroupProjects();
+      }
+    } catch (err) {
+      setSetupError(
+        err.response?.data?.message ||
+          err.message ||
+          "Unable to create Group Project."
+      );
+    } finally {
+      setCreatingProject(false);
+    }
+  };
+
+  const handleLinkExistingProject = async (event) => {
+    event.preventDefault();
+    if (!isManager || linkingProject || !linkProjectId) return;
+
+    setSetupError("");
+    setError("");
+    setSuccess("");
+    setLinkingProject(true);
+
+    try {
+      let linked = null;
+
+      if (typeof linkGroupProject === "function") {
+        const result = await linkGroupProject(linkProjectId, initialGroupId);
+        if (!result?.success) {
+          throw new Error(result?.message || "Unable to link Group Project.");
+        }
+        linked = result.project;
+      } else {
+        const response = await api.put(
+          `/projects/${encodeURIComponent(linkProjectId)}`,
+          { taskGroupId: initialGroupId }
+        );
+        linked = getProjectFromResponse(response.data);
+      }
+
+      const detailRes = await api.get(
+        `/projects/${encodeURIComponent(linkProjectId)}`
+      );
+      const fullProject = getProjectFromResponse(detailRes.data) || linked;
+
+      if (!fullProject) {
+        throw new Error("Unable to load the linked Group Project.");
+      }
+
+      applyLoadedProject(fullProject);
+      setSuccess("Group Project linked to this Task Group.");
+
+      if (typeof reloadGroupProjects === "function") {
+        await reloadGroupProjects();
+      }
+    } catch (err) {
+      setSetupError(
+        err.response?.data?.message ||
+          err.message ||
+          "Unable to link Group Project."
+      );
+    } finally {
+      setLinkingProject(false);
+    }
+  };
+
   // ASK REPORT AI
   const askReportAI = async (event) => {
     event.preventDefault();
@@ -966,10 +1213,32 @@ function TeamDashboardContent({ group, onBack }) {
 
   return (
     <div className="space-y-6">
-      <button onClick={onBack} className="d-btn-ghost">
-        <ArrowLeft size={16} />
-        Back to Group Projects
-      </button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button onClick={onBack} className="d-btn-ghost">
+          <ArrowLeft size={16} />
+          {isProjectObject ? "Back to Group Projects" : "Back to Task Groups"}
+        </button>
+
+        {!isProjectObject && linkedProjects.length > 1 && (
+          <div className="flex items-center gap-2">
+            <label className="d-muted text-xs">Active Project:</label>
+            <select
+              value={resolvedProjectId}
+              onChange={(event) => setSelectedProjectId(event.target.value)}
+              className="rounded-xl border border-white/10 bg-[#21142d] px-3 py-2 text-sm text-white outline-none"
+            >
+              {linkedProjects.map((proj) => {
+                const pid = getId(proj._id || proj.id);
+                return (
+                  <option key={pid} value={pid}>
+                    {proj.name}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        )}
+      </div>
 
       {/* PROJECT HEADER */}
       <section className="d-panel p-6 md:p-8">
@@ -1067,7 +1336,165 @@ function TeamDashboardContent({ group, onBack }) {
         </div>
       </section>
 
-      {/* PROJECT WORKSPACE */}
+      {/* PROJECT WORKSPACE OR SETUP */}
+      {needsProjectSetup && !loadingProject ? (
+        <section className="d-panel space-y-6 p-6">
+          <div className="flex items-start gap-3">
+            <div className="rounded-xl bg-fuchsia-500/15 p-3">
+              <FolderKanban size={22} className="text-fuchsia-300" />
+            </div>
+            <div>
+              <h2 className="serif text-2xl font-semibold">
+                {isManager
+                  ? "Link or Create a Group Project"
+                  : "No Group Project Linked Yet"}
+              </h2>
+              <p className="d-muted mt-1 text-sm">
+                {isManager
+                  ? `Create a Group Project for "${group.name}" right here${
+                      unlinkedProjects.length > 0
+                        ? " or link an existing unlinked project"
+                        : ""
+                    } to manage team tasks, progress, and project reports.`
+                  : `Your manager has not created or linked a Group Project for "${group.name}" yet. Once a project is linked, team tasks, progress, and reports will appear here.`}
+              </p>
+            </div>
+          </div>
+
+          {setupError && (
+            <p className="rounded-xl border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-300">
+              {setupError}
+            </p>
+          )}
+
+          {isManager && (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <form
+                onSubmit={handleCreateLinkedProject}
+                className="space-y-4 rounded-2xl border border-white/10 bg-white/5 p-5"
+              >
+                <div className="flex items-center gap-2">
+                  <Plus size={18} className="text-[#f3b7d3]" />
+                  <h3 className="serif text-xl font-semibold">
+                    Create Group Project
+                  </h3>
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm">Project Name</label>
+                  <input
+                    type="text"
+                    value={setupName}
+                    onChange={(e) => setSetupName(e.target.value)}
+                    placeholder="Enter project name"
+                    required
+                    minLength={3}
+                    disabled={creatingProject}
+                    className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-white outline-none focus:border-fuchsia-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm">Description</label>
+                  <textarea
+                    rows={2}
+                    value={setupDescription}
+                    onChange={(e) => setSetupDescription(e.target.value)}
+                    placeholder="Describe the project goals..."
+                    disabled={creatingProject}
+                    className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-white outline-none focus:border-fuchsia-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm">Due Date</label>
+                  <input
+                    type="date"
+                    value={setupDueDate}
+                    onChange={(e) => setSetupDueDate(e.target.value)}
+                    min={new Date().toISOString().split("T")[0]}
+                    disabled={creatingProject}
+                    className="w-full rounded-xl border border-white/10 bg-[#21142d] px-4 py-3 text-white outline-none focus:border-fuchsia-400"
+                  />
+                </div>
+
+                <p className="d-muted text-xs">
+                  All {members.length} members of {group.name} will be added
+                  automatically.
+                </p>
+
+                <button
+                  type="submit"
+                  disabled={creatingProject || members.length < 2}
+                  className="d-btn disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {creatingProject ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Plus size={16} />
+                  )}
+                  {creatingProject
+                    ? "Creating Project..."
+                    : "Create & Open Project"}
+                </button>
+              </form>
+
+              {unlinkedProjects.length > 0 && (
+                <form
+                  onSubmit={handleLinkExistingProject}
+                  className="space-y-4 rounded-2xl border border-white/10 bg-white/5 p-5"
+                >
+                  <div className="flex items-center gap-2">
+                    <Link2 size={18} className="text-[#f3b7d3]" />
+                    <h3 className="serif text-xl font-semibold">
+                      Link Existing Project
+                    </h3>
+                  </div>
+
+                  <p className="d-muted text-sm">
+                    These Group Projects do not have a Task Group linked yet.
+                    Select one to link it to {group.name}.
+                  </p>
+
+                  <div>
+                    <label className="mb-2 block text-sm">
+                      Unlinked Group Projects
+                    </label>
+                    <select
+                      value={linkProjectId}
+                      onChange={(e) => setLinkProjectId(e.target.value)}
+                      disabled={linkingProject}
+                      className="w-full rounded-xl border border-white/10 bg-[#21142d] px-4 py-3 text-white outline-none focus:border-fuchsia-400"
+                    >
+                      {unlinkedProjects.map((proj) => {
+                        const pid = getId(proj._id || proj.id);
+                        return (
+                          <option key={pid} value={pid}>
+                            {proj.name}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={linkingProject || !linkProjectId}
+                    className="d-btn disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {linkingProject ? (
+                      <Loader2 size={16} className="animate-spin" />
+                    ) : (
+                      <Link2 size={16} />
+                    )}
+                    {linkingProject ? "Linking..." : "Link Selected Project"}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+        </section>
+      ) : (
       <section className="d-panel p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <h2 className="serif text-2xl font-semibold">
@@ -1916,6 +2343,7 @@ function TeamDashboardContent({ group, onBack }) {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

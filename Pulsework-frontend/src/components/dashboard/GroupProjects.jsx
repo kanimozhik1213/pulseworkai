@@ -605,6 +605,11 @@ export default function GroupProjects() {
             <div className="grid gap-5 md:grid-cols-2">
               {safeProjects.map((project, index) => {
                 const projectId = getProjectId(project);
+                const linkedGroup = availableGroups.find(
+                  (group) =>
+                    String(group._id || group.id) ===
+                    String(project.taskGroupId || "")
+                );
 
                 const progress = Math.max(
                   0,
@@ -638,7 +643,9 @@ export default function GroupProjects() {
                           </h3>
 
                           <p className="mt-1 text-xs text-white/40">
-                            Group Project
+                            {linkedGroup
+                              ? `Group Project · ${linkedGroup.name}`
+                              : "Group Project · Unlinked"}
                           </p>
                         </div>
                       </div>

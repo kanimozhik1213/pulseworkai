@@ -16,6 +16,7 @@ export default function TaskGroups() {
     me,
     employees = [],
     taskGroups = [],
+    groupProjects = [],
     groupsLoading,
     groupsError,
     createTaskGroup,
@@ -267,6 +268,9 @@ export default function TaskGroups() {
               const currentUserId = String(
                 me?._id || me?.id || ""
               );
+              const linkedProjects = groupProjects.filter(
+                (project) => String(project.taskGroupId || "") === groupId
+              );
 
               return (
                 <button
@@ -332,10 +336,15 @@ export default function TaskGroups() {
                     })}
                   </div>
 
-                  <div className="mt-5 border-t border-white/10 pt-3">
+                  <div className="mt-5 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
                     <p className="text-sm text-pink-300">
                       Open Team Dashboard →
                     </p>
+                    <span className="text-xs text-white/50">
+                      {linkedProjects.length > 0
+                        ? `${linkedProjects.length} ${linkedProjects.length === 1 ? "project" : "projects"}`
+                        : "Setup project"}
+                    </span>
                   </div>
                 </button>
               );
