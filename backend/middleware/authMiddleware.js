@@ -1,3 +1,4 @@
+
 const jwt = require("jsonwebtoken");
 const Employee = require("../models/Employee");
 
@@ -67,8 +68,6 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Some existing tokens may not contain a role.
-    // If a role is present, it must match the database account.
     if (
       decoded.role &&
       String(decoded.role).toLowerCase() !== actualRole
@@ -91,7 +90,9 @@ const protect = async (req, res, next) => {
 };
 
 const managerOnly = (req, res, next) => {
-  if (req.user?.accountRole !== "manager") {
+  if (
+    String(req.user?.accountRole || "").toLowerCase() !== "manager"
+  ) {
     return res.status(403).json({
       message: "Manager access required.",
     });
@@ -101,7 +102,8 @@ const managerOnly = (req, res, next) => {
 };
 
 const selfOrManager = (req, res, next) => {
-  const isManager = req.user?.accountRole === "manager";
+  const isManager =
+    String(req.user?.accountRole || "").toLowerCase() === "manager";
 
   const isSelf =
     String(req.user?._id) === String(req.params?.id);

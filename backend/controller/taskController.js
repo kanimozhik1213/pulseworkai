@@ -23,10 +23,19 @@ const STATUS_LABEL = {
 };
 
 const MOVABLE = ["todo", "inprogress"];
+const ALL_STATUSES = [
+  "todo",
+  "inprogress",
+  "pending_approval",
+  "revision_requested",
+  "done",
+];
+
 const PRIORITIES = ["Low", "Medium", "High"];
 const PERSON_FIELDS = "name employeeId accountRole";
 
-const isManager = (user) => user?.accountRole === "manager";
+const isManager = (user) =>
+  String(user?.accountRole || "").toLowerCase() === "manager";
 
 const sameId = (a, b) => String(a || "") === String(b || "");
 
@@ -79,10 +88,12 @@ const cleanTags = (tags) =>
 
 const cleanSubtasks = (subtasks) =>
   (Array.isArray(subtasks) ? subtasks : [])
-    .map((s) => ({ text: String(s?.text || "").trim() }))
+    .map((s) => ({
+      text: String(s?.text || "").trim(),
+      done: !!s?.done,
+    }))
     .filter((s) => s.text);
 
-// Run notifications and activity creation in the background.
 const safely = (job) => {
   Promise.resolve()
     .then(job)
@@ -125,7 +136,6 @@ const loadGroupMembers = async (groupId) => {
     .lean();
 };
 
-// Check whether an employee belongs to a task's assigned team.
 const isGroupMember = async (groupId, userId) => {
   if (!groupId || !userId) return false;
 
@@ -135,11 +145,6 @@ const isGroupMember = async (groupId, userId) => {
   }));
 };
 
-// Employees can work on:
-// 1. Their individually assigned tasks.
-// 2. Shared team tasks assigned to their group.
-// A task individually assigned to someone else cannot be edited
-// just because the employee belongs to the same group.
 const canWorkOnTask = async (task, userId) => {
   if (task.assignedTo) {
     return sameId(task.assignedTo, userId);
@@ -152,7 +157,6 @@ const canWorkOnTask = async (task, userId) => {
   return false;
 };
 
-// Employees can also view open To-Do tasks.
 const canViewTask = async (task, userId) => {
   if (await canWorkOnTask(task, userId)) {
     return true;
@@ -165,7 +169,6 @@ const canViewTask = async (task, userId) => {
   );
 };
 
-// Record an activity only when the task belongs to a team.
 const createTeamActivity = async (
   task,
   employeeId,
@@ -183,7 +186,6 @@ const createTeamActivity = async (
   });
 };
 
-// Emit task updates to managers and the relevant employee/team.
 const emitTask = (io, event, task, assignee) => {
   if (!io) return;
 
@@ -213,7 +215,6 @@ const emitTaken = (io, task) => {
   });
 };
 
-// Notify every employee in a task's group.
 const notifyGroupMembers = async (io, groupId, notification) => {
   const members = await loadGroupMembers(groupId);
 
@@ -245,9 +246,7 @@ exports.getTasks = async (req, res, next) => {
       filter = {
         $or: [
           { assignedTo: userId },
-          {
-            assignedGroup: { $in: groupIds },
-          },
+          { assignedGroup: { $in: groupIds } },
           {
             assignedTo: null,
             assignedGroup: null,
@@ -261,7 +260,7 @@ exports.getTasks = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    res.json({
+    return res.json({
       tasks: tasks.map(serializeTask),
     });
   } catch (error) {
@@ -290,7 +289,7 @@ exports.getTaskById = async (req, res, next) => {
       });
     }
 
-    res.json({
+    return res.json({
       task: serializeTask(task),
     });
   } catch (error) {
@@ -305,6 +304,12 @@ exports.getTaskById = async (req, res, next) => {
 // POST /api/tasks
 exports.createTask = async (req, res, next) => {
   try {
+    if (!isManager(req.user)) {
+      return res.status(403).json({
+        message: "Manager access required.",
+      });
+    }
+
     const title = String(req.body.title || "").trim();
 
     if (title.length < 3) {
@@ -343,16 +348,15 @@ exports.createTask = async (req, res, next) => {
         });
       }
 
-      // If both a team and an employee are selected,
-      // the employee must belong to that team.
       if (
         assignee &&
-        !assignedGroup.members.some(
-          (member) => sameId(member, assignee._id)
+        !assignedGroup.members.some((member) =>
+          sameId(member, assignee._id)
         )
       ) {
         return res.status(400).json({
-          message: "The selected employee is not a member of this team.",
+          message:
+            "The selected employee is not a member of this team.",
         });
       }
     }
@@ -385,7 +389,9 @@ exports.createTask = async (req, res, next) => {
       taskId: String(task._id),
       title: task.title,
       assignedTo: assignee ? assignee.employeeId : "open",
-      assignedGroup: assignedGroup ? String(assignedGroup._id) : null,
+      assignedGroup: assignedGroup
+        ? String(assignedGroup._id)
+        : null,
       by: req.user.employeeId,
     });
 
@@ -444,7 +450,230 @@ exports.createTask = async (req, res, next) => {
    UPDATE TASK
 ===================================================== */
 
+// PUT /api/tasks/:id
+exports.updateTask = async (req, res, next) => {
+  try {
+    if (!isManager(req.user)) {
+      return res.status(403).json({
+        message: "Manager access required.",
+      });
+    }
 
+    const task = await Task.findById(req.params.id);
+
+    if (!task) {
+      return res.status(404).json({
+        message: "Task not found.",
+      });
+    }
+
+    const oldAssigneeId = task.assignedTo
+      ? String(task.assignedTo)
+      : null;
+
+    const oldGroupId = task.assignedGroup
+      ? String(task.assignedGroup)
+      : null;
+
+    let newAssignee = null;
+    let newGroup = null;
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "title")) {
+      const title = String(req.body.title || "").trim();
+
+      if (title.length < 3) {
+        return res.status(400).json({
+          message: "Task title must contain at least 3 characters.",
+        });
+      }
+
+      task.title = title;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "description")) {
+      task.description = String(req.body.description || "").trim();
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "priority")) {
+      if (!PRIORITIES.includes(req.body.priority)) {
+        return res.status(400).json({
+          message: "Invalid task priority.",
+        });
+      }
+
+      task.priority = req.body.priority;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "dueDate")) {
+      task.dueDate = String(req.body.dueDate || "");
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "tags")) {
+      task.tags = cleanTags(req.body.tags);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "subtasks")) {
+      task.subtasks = cleanSubtasks(req.body.subtasks);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "assignedTo")) {
+      if (req.body.assignedTo) {
+        newAssignee = await findEmployee(req.body.assignedTo);
+
+        if (!newAssignee) {
+          return res.status(400).json({
+            message: "Selected employee not found.",
+          });
+        }
+
+        task.assignedTo = newAssignee._id;
+      } else {
+        task.assignedTo = null;
+      }
+    } else if (task.assignedTo) {
+      newAssignee = await loadPerson(task.assignedTo);
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(req.body, "assignedGroup")
+    ) {
+      if (req.body.assignedGroup) {
+        if (!mongoose.isValidObjectId(req.body.assignedGroup)) {
+          return res.status(400).json({
+            message: "Invalid team ID.",
+          });
+        }
+
+        newGroup = await TaskGroup.findById(
+          req.body.assignedGroup
+        );
+
+        if (!newGroup) {
+          return res.status(404).json({
+            message: "Selected team not found.",
+          });
+        }
+
+        task.assignedGroup = newGroup._id;
+      } else {
+        task.assignedGroup = null;
+      }
+    } else if (task.assignedGroup) {
+      newGroup = await TaskGroup.findById(task.assignedGroup);
+    }
+
+    if (
+      newAssignee &&
+      newGroup &&
+      !newGroup.members.some((member) =>
+        sameId(member, newAssignee._id)
+      )
+    ) {
+      return res.status(400).json({
+        message: "The selected employee is not a member of this team.",
+      });
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "status")) {
+      const status = req.body.status;
+
+      if (!ALL_STATUSES.includes(status)) {
+        return res.status(400).json({
+          message: "Invalid task status.",
+        });
+      }
+
+      task.status = status;
+
+      if (status === "done") {
+        task.completedAt = new Date();
+      } else {
+        task.completedAt = null;
+      }
+
+      if (status !== "pending_approval") {
+        task.correctionMessage = "";
+      }
+    }
+
+    await task.save();
+
+    const io = getIo(req);
+
+    const finalAssignee = task.assignedTo
+      ? await loadPerson(task.assignedTo)
+      : null;
+
+    emitTask(io, "task:updated", task, finalAssignee);
+
+    logger.info("Task updated", {
+      type: "audit",
+      action: "task_update",
+      taskId: String(task._id),
+      status: task.status,
+      by: req.user.employeeId,
+    });
+
+    res.json({
+      message: "Task updated successfully.",
+      task: serializeTask(task),
+    });
+
+    safely(async () => {
+      const newAssigneeId = task.assignedTo
+        ? String(task.assignedTo)
+        : null;
+
+      const newGroupId = task.assignedGroup
+        ? String(task.assignedGroup)
+        : null;
+
+      if (
+        newAssigneeId &&
+        newAssigneeId !== oldAssigneeId &&
+        finalAssignee
+      ) {
+        await sendNotification(io, finalAssignee, {
+          title: "Task assigned",
+          message: `Manager assigned you "${task.title}".`,
+          type: "task_assigned",
+          relatedTask: task._id,
+        });
+      }
+
+      if (newGroupId && newGroupId !== oldGroupId) {
+        await notifyGroupMembers(io, newGroupId, {
+          title: "Team task assigned",
+          message: `"${task.title}" was assigned to your team.`,
+          type: "task_assigned",
+          relatedTask: task._id,
+        });
+      }
+
+      if (
+        oldAssigneeId &&
+        oldAssigneeId !== newAssigneeId
+      ) {
+        const oldEmployee = await loadPerson(oldAssigneeId);
+
+        if (oldEmployee) {
+          await sendNotification(io, oldEmployee, {
+            title: "Task assignment changed",
+            message: `The assignment for "${task.title}" has changed.`,
+            type: "task_updated",
+            relatedTask: task._id,
+          });
+        }
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/* =====================================================
+   UPDATE TASK STATUS
+===================================================== */
 
 // PATCH /api/tasks/:id/status
 exports.updateTaskStatus = async (req, res, next) => {
@@ -454,7 +683,7 @@ exports.updateTaskStatus = async (req, res, next) => {
     if (!MOVABLE.includes(status)) {
       return res.status(400).json({
         message:
-          "Employees can start tasks here. Use Submit for Approval to complete work.",
+          "Use Submit for Approval / Approve to complete a task.",
       });
     }
 
@@ -549,6 +778,13 @@ exports.updateTaskStatus = async (req, res, next) => {
           type: "task_status",
           relatedTask: task._id,
         });
+      } else if (manager && assignee) {
+        await sendNotification(io, assignee, {
+          title: "Task updated by manager",
+          message: `Manager moved "${task.title}" to ${STATUS_LABEL[status]}`,
+          type: "task_status",
+          relatedTask: task._id,
+        });
       }
     });
   } catch (error) {
@@ -563,6 +799,12 @@ exports.updateTaskStatus = async (req, res, next) => {
 // DELETE /api/tasks/:id
 exports.deleteTask = async (req, res, next) => {
   try {
+    if (!isManager(req.user)) {
+      return res.status(403).json({
+        message: "Manager access required.",
+      });
+    }
+
     const task = await Task.findById(req.params.id);
 
     if (!task) {
@@ -672,7 +914,6 @@ exports.approveTask = async (req, res, next) => {
     });
 
     safely(async () => {
-      // For shared team tasks, record the employee who submitted the work.
       const completedBy =
         task.submittedBy ||
         task.assignedTo ||
@@ -793,121 +1034,6 @@ exports.requestRevision = async (req, res, next) => {
 };
 
 /* =====================================================
-   UPDATE TASK STATUS
-===================================================== */
-
-// PATCH /api/tasks/:id/status
-exports.updateTaskStatus = async (req, res, next) => {
-  try {
-    const status = req.body.status;
-
-    if (!MOVABLE.includes(status)) {
-      return res.status(400).json({
-        message: "Use Submit for Approval / Approve to complete a task.",
-      });
-    }
-
-    const task = await Task.findById(req.params.id);
-
-    if (!task) {
-      return res.status(404).json({
-        message: "Task not found.",
-      });
-    }
-
-    const manager = isManager(req.user);
-
-    if (!manager) {
-      const allowed = await canWorkOnTask(
-        task,
-        getUserId(req.user)
-      );
-
-      if (!allowed) {
-        return res.status(403).json({
-          message: "You can only update your own tasks or shared team tasks.",
-        });
-      }
-
-      if (!(task.status === "todo" && status === "inprogress")) {
-        return res.status(400).json({
-          message: "You can only start a To-Do task.",
-        });
-      }
-    }
-
-    if (task.status === status) {
-      return res.json({
-        task: serializeTask(task),
-      });
-    }
-
-    task.status = status;
-    task.completedAt = null;
-
-    await task.save();
-
-    logger.info("Task status changed", {
-      type: "audit",
-      action: "task_status",
-      taskId: String(task._id),
-      status,
-      by: req.user.employeeId,
-    });
-
-    const io = getIo(req);
-
-    const assignee = task.assignedTo
-      ? await loadPerson(task.assignedTo)
-      : null;
-
-    emitTask(io, "task:updated", task, assignee);
-
-    res.json({
-      task: serializeTask(task),
-    });
-
-    safely(async () => {
-      if (!manager && status === "inprogress") {
-        await createTeamActivity(
-          task,
-          getUserId(req.user),
-          "task_started",
-          `${req.user.name} started working on "${task.title}".`
-        );
-
-        if (task.assignedGroup) {
-          await notifyGroupMembers(io, task.assignedGroup, {
-            title: "Team member started a task",
-            message: `${req.user.name} started working on "${task.title}".`,
-            type: "task_status",
-            relatedTask: task._id,
-          });
-        }
-
-        const managers = await loadManagers();
-
-        await notifyAllManagers(io, managers, {
-          title: "Task started",
-          message: `${req.user.name} moved "${task.title}" to ${STATUS_LABEL[status]}`,
-          type: "task_status",
-          relatedTask: task._id,
-        });
-      } else if (manager && assignee) {
-        await sendNotification(io, assignee, {
-          title: "Task updated by manager",
-          message: `Manager moved "${task.title}" to ${STATUS_LABEL[status]}`,
-          type: "task_status",
-          relatedTask: task._id,
-        });
-      }
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/* =====================================================
    SUBTASK
 ===================================================== */
 
@@ -930,7 +1056,8 @@ exports.toggleSubtask = async (req, res, next) => {
 
       if (!allowed) {
         return res.status(403).json({
-          message: "You can only update your own tasks or shared team tasks.",
+          message:
+            "You can only update your own tasks or shared team tasks.",
         });
       }
     }
@@ -962,7 +1089,9 @@ exports.toggleSubtask = async (req, res, next) => {
         task,
         getUserId(req.user),
         "project_updated",
-        `${req.user.name} ${subtask.done ? "completed" : "reopened"} the subtask "${subtask.text}" in "${task.title}".`
+        `${req.user.name} ${
+          subtask.done ? "completed" : "reopened"
+        } the subtask "${subtask.text}" in "${task.title}".`
       )
     );
   } catch (error) {
@@ -974,7 +1103,7 @@ exports.toggleSubtask = async (req, res, next) => {
    EMPLOYEE CLAIMS OPEN TASK
 ===================================================== */
 
-// POST /api/tasks/:id/claim
+// PATCH /api/tasks/:id/claim
 exports.claimTask = async (req, res, next) => {
   try {
     if (isManager(req.user)) {
@@ -983,8 +1112,6 @@ exports.claimTask = async (req, res, next) => {
       });
     }
 
-    // Team tasks are shared and should not be individually claimed.
-    // Only tasks without an assigned team can be claimed.
     const task = await Task.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -1001,13 +1128,6 @@ exports.claimTask = async (req, res, next) => {
     );
 
     if (!task) {
-      logger.warn("Task claim failed (already taken or missing)", {
-        type: "audit",
-        action: "task_claim_failed",
-        taskId: req.params.id,
-        by: req.user.employeeId,
-      });
-
       const exists = await Task.exists({
         _id: req.params.id,
       });
@@ -1051,7 +1171,7 @@ exports.claimTask = async (req, res, next) => {
 };
 
 /* =====================================================
-   EMPLOYEE SUBMITS TASK
+   EMPLOYEE SUBMITS TASK FOR APPROVAL
 ===================================================== */
 
 // POST /api/tasks/:id/submit
@@ -1078,7 +1198,8 @@ exports.submitTask = async (req, res, next) => {
 
     if (!allowed) {
       return res.status(403).json({
-        message: "You can only submit your own task or a shared team task.",
+        message:
+          "You can only submit your own task or a shared team task.",
       });
     }
 
@@ -1086,7 +1207,8 @@ exports.submitTask = async (req, res, next) => {
       !["inprogress", "revision_requested"].includes(task.status)
     ) {
       return res.status(400).json({
-        message: "This task cannot be submitted in its current status.",
+        message:
+          "This task cannot be submitted in its current status.",
       });
     }
 
@@ -1114,6 +1236,7 @@ exports.submitTask = async (req, res, next) => {
     emitTask(io, "task:updated", task, req.user);
 
     res.json({
+      message: "Task submitted for manager approval.",
       task: serializeTask(task),
     });
 
@@ -1122,7 +1245,9 @@ exports.submitTask = async (req, res, next) => {
         task,
         getUserId(req.user),
         "task_submitted",
-        `${req.user.name} ${wasCorrection ? "resubmitted" : "submitted"} "${task.title}" for approval.`
+        `${req.user.name} ${
+          wasCorrection ? "resubmitted" : "submitted"
+        } "${task.title}" for approval.`
       );
 
       if (task.assignedGroup) {
@@ -1137,7 +1262,9 @@ exports.submitTask = async (req, res, next) => {
       const managers = await loadManagers();
 
       await notifyAllManagers(io, managers, {
-        title: wasCorrection ? "Correction submitted" : "Task submitted",
+        title: wasCorrection
+          ? "Correction submitted"
+          : "Task submitted",
         message: wasCorrection
           ? `${req.user.name} resubmitted "${task.title}" after correction`
           : `${req.user.name} submitted "${task.title}" for your approval`,
