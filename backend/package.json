@@ -14,7 +14,6 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@google/genai": "^3.7.0",
     "@pinecone-database/pinecone": "^9.2.0",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
