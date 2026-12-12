@@ -71,3 +71,37 @@ jobs:
 
       - name: Run lint
         run: npm run lint --if-present
+
+  snyk:
+    name: Snyk Security Scan
+    runs-on: ubuntu-latest
+    env:
+      SNYK_TOKEN: ${{ secrets.SNYK }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: Pulsework-frontend
+        run: npm ci
+
+      - name: Setup Snyk CLI
+        uses: snyk/actions/setup@master
+
+      - name: Run Snyk dependency scan
+        run: snyk test --all-projects
+
+      - name: Run Snyk code scan
+        if: always()
+        continue-on-error: true
+        run: snyk code test
