@@ -44,50 +44,22 @@ import {
   STATUS_LABEL,
 } from "./data";
 
-/* =====================================================
-   IMAGE LOADER
-   Searches all folders inside src
-===================================================== */
-
-const imgs = import.meta.glob(
-  "/src/**/*.{png,jpg,jpeg,webp,svg}",
-  {
-    eager: true,
-    import: "default",
-  }
-);
-
-const normalizePath = (path) =>
-  path.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-const pick = (...words) => {
-  const files = Object.entries(imgs);
-
-  for (const word of words) {
-    const search = normalizePath(word);
-
-    const match = files.find(([path]) =>
-      normalizePath(path).includes(search)
-    );
-
-    if (match) return match[1];
-  }
-
-  return null;
-};
+import taskBlocksImg from "./task_blocks_neon.webp";
+import multitaskingImg from "./multitasking_neon.webp";
+import overdueImg from "./overdue_neon.webp";
+import successImg from "./success_monitor_neon.webp";
+import todoListImg from "../ui/todo_list_neon.webp";
+import staircaseImg from "../ui/staircase_neon.webp";
+import pencilChecklistImg from "../ui/pencil_checklist_neon.webp";
 
 const IMG = {
-  active: pick("task_blocks", "taskblocks"),
-  workload: pick("multitasking"),
-  overdue: pick("overdue"),
-  done: pick("success"),
-  todo: pick("todo_list", "todolist", "todo"),
-  progress: pick("staircase", "progress"),
-  finished: pick(
-    "pencil_checklist",
-    "pencilchecklist",
-    "finished"
-  ),
+  active: taskBlocksImg,
+  workload: multitaskingImg,
+  overdue: overdueImg,
+  done: successImg,
+  todo: todoListImg,
+  progress: staircaseImg,
+  finished: pencilChecklistImg,
 };
 
 /* =====================================================
@@ -144,6 +116,8 @@ function Kpi({ image, label, value, hint, color }) {
           src={image}
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           className="pointer-events-none absolute bottom-0 right-0 h-full w-auto max-w-none opacity-90"
           style={{
             WebkitMaskImage:
@@ -450,6 +424,8 @@ function StatusCarousel({ slides, latest }) {
                 <img
                   src={s.image}
                   alt={s.label}
+                  loading="lazy"
+                  decoding="async"
                   className="absolute inset-0 h-full w-full object-cover"
                   onError={(e) => {
                     e.currentTarget.style.display = "none";

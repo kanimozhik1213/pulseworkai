@@ -1,5 +1,5 @@
 import "./PulseHero.css";
-import robot from "./ai-robot.png";
+import robot from "./ai-robot.webp";
 
 const PULSE_PATH =
   "M0 100 H140 L160 100 L172 60 L184 100 L200 100 " +
@@ -11,7 +11,13 @@ const PULSE_PATH =
 export default function PulseHero({ onStart, onFeatures }) {
   return (
     <div className="ph">
-      <img src={robot} alt="AI face with glowing circuitry" className="ph__img" />
+      <img
+        src={robot}
+        alt="AI face with glowing circuitry"
+        className="ph__img"
+        decoding="async"
+        fetchPriority="high"
+      />
       <div className="ph__shade" aria-hidden="true" />
 
       <svg

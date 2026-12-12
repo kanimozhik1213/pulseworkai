@@ -1,6 +1,6 @@
 
 import { useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 
 import {
   House,
@@ -16,18 +16,19 @@ import {
 } from "lucide-react";
 
 import { AppProvider, useApp } from "./AppContext";
-import PulseDashboard from "./PulseDashboard";
-import TaskBoard from "./TaskBoard";
-import TeamDirectory from "./TeamDirectory";
-import EmployeeProfile from "./EmployeeProfile";
-import TaskGroups from "./TaskGroups";
-import GroupProjects from "./GroupProjects";
-import TeamDashboard from "./TeamDashboard";
 import NotificationCenter from "./NotificationCenter";
 
 import { Avatar } from "./ui";
-import logo from "../ui/logo.png";
-import robot from "../ui/ai-robot.png";
+import logo from "../ui/logo.webp";
+import robot from "../ui/ai-robot.webp";
+
+const PulseDashboard = lazy(() => import("./PulseDashboard"));
+const TaskBoard = lazy(() => import("./TaskBoard"));
+const TeamDirectory = lazy(() => import("./TeamDirectory"));
+const EmployeeProfile = lazy(() => import("./EmployeeProfile"));
+const TaskGroups = lazy(() => import("./TaskGroups"));
+const GroupProjects = lazy(() => import("./GroupProjects"));
+const TeamDashboard = lazy(() => import("./TeamDashboard"));
 
 const PULSE_PATH =
   "M0 100 H140 L160 100 L172 60 L184 100 L200 100 " +
@@ -37,8 +38,6 @@ const PULSE_PATH =
   "L914 100 L926 108 L938 76 L950 100 H1200";
 
 const css = `
-@import url('https://fonts.googleapis.com/css2?family=Pinyon+Script&family=Cormorant+Garamond:wght@500;600;700&family=Jost:wght@300;400;500;600&display=swap');
-
 .dash {
   position:relative;
   isolation:isolate;
@@ -425,7 +424,7 @@ function Frame({ dim, children }) {
         <path d={PULSE_PATH} pathLength="1" className="d-fly d-fly--head" />
       </svg>
 
-      <img src={robot} alt="" className={`d-robot ${dim ? "dim" : ""}`} />
+      <img src={robot} alt="" className={`d-robot ${dim ? "dim" : ""}`} decoding="async" />
       <div className="d-shade" aria-hidden="true" />
       {children}
     </div>
@@ -906,6 +905,13 @@ function AppContent({ onExit }) {
       </header>
 
       <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
+        <Suspense
+          fallback={
+            <div className="d-panel p-8 text-center">
+              <p className="d-muted">Loading view...</p>
+            </div>
+          }
+        >
         {/* TASK GROUP AND GROUP PROJECT WORKSPACES */}
 
         {isWorkspaceRoute && (
@@ -1028,6 +1034,7 @@ function AppContent({ onExit }) {
         {!isWorkspaceRoute && current === "projects" && (
           <GroupProjects />
         )}
+        </Suspense>
       </main>
     </Frame>
   );

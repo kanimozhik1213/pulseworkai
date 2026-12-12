@@ -124,7 +124,20 @@ export default function NotificationCenter({ onOpenBoard }) {
       load();
     }, 0);
 
-    const poll = setInterval(load, 5000);
+    const pollMs = socket?.connected ? 30000 : 12000;
+    const poll = setInterval(() => {
+      if (!document.hidden) {
+        load();
+      }
+    }, pollMs);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        load();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const onNew = (notification) => {
       known.current?.add(notification._id);
@@ -146,6 +159,7 @@ export default function NotificationCenter({ onOpenBoard }) {
     return () => {
       clearTimeout(initialLoad);
       clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
 
       if (socket) {
         socket.off("notification:new", onNew);

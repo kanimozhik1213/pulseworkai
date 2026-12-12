@@ -1,4 +1,4 @@
-import robot from "./ai-robot.png";
+import robot from "./ai-robot.webp";
 
 const PULSE_PATH =
   "M0 100 H140 L160 100 L172 60 L184 100 L200 100 " +
@@ -69,7 +69,7 @@ export default function PulseBackground({ children, dim = false }) {
         <path d={PULSE_PATH} pathLength="1" className="pb__fly pb__fly--head" />
       </svg>
 
-      <img src={robot} alt="" className="pb__img" />
+      <img src={robot} alt="" className="pb__img" decoding="async" />
       <div className="pb__shade" aria-hidden="true" />
 
       <div className="pb__body">{children}</div>

@@ -316,6 +316,7 @@ export function AppProvider({ children }) {
         ).map(formatEmployee);
 
         setAllEmployees(formatted);
+        setProjectEmployees(formatted);
         setEmployeesError("");
 
         return formatted;
@@ -822,13 +823,19 @@ export function AppProvider({ children }) {
     let cancelled = false;
 
     const loadInitialData = async () => {
-      await Promise.all([
+      const requests = [
         loadEmployees(),
         loadTasks(),
         loadTaskGroups(),
         loadGroupProjects(),
-        loadProjectEmployees(),
-      ]);
+      ];
+
+      // Managers already receive all employees from loadEmployees().
+      if (session.role !== "manager") {
+        requests.push(loadProjectEmployees());
+      }
+
+      await Promise.all(requests);
     };
 
     if (!cancelled) {

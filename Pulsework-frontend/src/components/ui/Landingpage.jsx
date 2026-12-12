@@ -1,16 +1,15 @@
 
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 
 import PulseHero from "./PulseHero";
-import PulseBackground from "./PulseBackground";
-import RegisterForm from "./RegisterForm";
-import Createtaskform from "./Createtaskform";
-import logo from "./logo.png";
-import AppShell from "../dashboard/AppShell";
+import logo from "./logo.webp";
+
+const PulseBackground = lazy(() => import("./PulseBackground"));
+const RegisterForm = lazy(() => import("./RegisterForm"));
+const Createtaskform = lazy(() => import("./Createtaskform"));
+const AppShell = lazy(() => import("../dashboard/AppShell"));
 
 const styles = `
-@import url('https://fonts.googleapis.com/css2?family=Pinyon+Script&family=Cormorant+Garamond:wght@500;600;700&family=Jost:wght@300;400;500;600&display=swap');
-
 .pw {
   --berry:#b8386d;
   --pink:#f3b7d3;
@@ -168,7 +167,11 @@ function LandingPage({ initialPage = "home" }) {
         </header>
       )}
 
-      {page === "dashboard" && <AppShell />}
+      {page === "dashboard" && (
+        <Suspense fallback={<div className="grid min-h-screen place-items-center text-[#c9a5b6]">Loading workspace...</div>}>
+          <AppShell />
+        </Suspense>
+      )}
 
       {page === "home" && (
         <PulseHero
@@ -179,6 +182,7 @@ function LandingPage({ initialPage = "home" }) {
 
       {/* Learn More */}
       {page === "features" && (
+        <Suspense fallback={null}>
         <PulseBackground dim>
           <main className="px-5 py-16 md:px-10">
             <div className="learn-section">
@@ -283,9 +287,11 @@ function LandingPage({ initialPage = "home" }) {
             </div>
           </main>
         </PulseBackground>
+        </Suspense>
       )}
 
       {page === "taskmanager" && (
+        <Suspense fallback={null}>
         <PulseBackground dim>
           <div className="px-6 py-12 md:px-12">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -347,25 +353,32 @@ function LandingPage({ initialPage = "home" }) {
             </div>
           </div>
         </PulseBackground>
+        </Suspense>
       )}
 
       {page === "register" && (
-        <PulseBackground>
-          <RegisterForm onLogin={() => setPage("login")} />
-        </PulseBackground>
+        <Suspense fallback={<div className="grid min-h-[calc(100vh-72px)] place-items-center text-[#c9a5b6]">Loading...</div>}>
+          <PulseBackground>
+            <RegisterForm onLogin={() => setPage("login")} />
+          </PulseBackground>
+        </Suspense>
       )}
 
       {page === "login" && (
-        <AppShell onExit={() => setPage("register")} />
+        <Suspense fallback={<div className="grid min-h-screen place-items-center text-[#c9a5b6]">Loading workspace...</div>}>
+          <AppShell onExit={() => setPage("register")} />
+        </Suspense>
       )}
 
       {page === "task" && (
-        <PulseBackground>
-          <Createtaskform
-            onCreate={addTask}
-            onCancel={() => setPage("taskmanager")}
-          />
-        </PulseBackground>
+        <Suspense fallback={null}>
+          <PulseBackground>
+            <Createtaskform
+              onCreate={addTask}
+              onCancel={() => setPage("taskmanager")}
+            />
+          </PulseBackground>
+        </Suspense>
       )}
     </div>
   );

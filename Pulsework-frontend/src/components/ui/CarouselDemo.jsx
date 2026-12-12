@@ -1,7 +1,7 @@
 
-import todo_list_neon from "./todo_list_neon.png.png";
-import staircase_neon from "./staircase_neon.png";
-import pencil_checklist_neon from "./pencil_checklist_neon.png";
+import todo_list_neon from "./todo_list_neon.webp";
+import staircase_neon from "./staircase_neon.webp";
+import pencil_checklist_neon from "./pencil_checklist_neon.webp";
 
 import { Card, CardContent } from "@/components/ui/card";
 
